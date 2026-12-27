@@ -26,6 +26,21 @@ export function Login() {
     }
   };
 
+  const handleDemoSignIn = async () => {
+    setError('');
+    setIsLoading(true);
+    setIdentifier('admin');
+    setPassword('honeytrap-admin');
+    try {
+      await login('admin', 'honeytrap-admin');
+      navigate('/', { replace: true });
+    } catch (err: any) {
+      setError(err.response?.data?.detail || 'Demo sign in failed. Check backend database setup.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
   return (
     <main className="min-h-screen flex items-center justify-center bg-gradient-to-br from-gray-50 to-gray-100 px-4 py-8">
       <section className="card w-full max-w-md p-8" aria-labelledby="login-title">
@@ -51,6 +66,9 @@ export function Login() {
           </div>
           <button type="submit" className="btn-primary w-full py-3" disabled={isLoading}>
             {isLoading ? <span className="flex justify-center items-center gap-2"><Loader2 className="w-5 h-5 animate-spin" /> Signing in…</span> : 'Sign in'}
+          </button>
+          <button type="button" onClick={handleDemoSignIn} className="btn-secondary w-full py-2.5" disabled={isLoading}>
+            Demo Sign In (admin)
           </button>
         </form>
         {import.meta.env.DEV && import.meta.env.VITE_SHOW_DEMO_HINTS === 'true' && <p className="mt-5 rounded-lg bg-gray-50 border border-gray-200 p-3 text-sm text-gray-600">Configured local demo accounts may be available. Ask the administrator for the credentials.</p>}

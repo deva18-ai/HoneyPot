@@ -28,3 +28,18 @@
 2026-12-27 14:18:24 [warning  ] honeypot_not_running           port=2222 service=SSH
 2026-12-27 14:18:24 [info     ] all_honeypots_stopped
 2026-12-27 14:18:24 [info     ] agent_daemon_stopped
+2026-12-27 19:56:37 [info     ] agent_daemon_starting          pid=31576
+2026-12-27 19:56:37 [info     ] honeypot_service_registered    name=SSH port=2222
+2026-12-27 19:56:37 [info     ] starting_honeypot              port=2222 service=SSH
+2026-12-27 19:56:37 [info     ] honeypot_started               host=127.0.0.1 port=2222 service=SSH
+2026-12-27 19:56:37 [info     ] honeypot_service_registered    name=FTP port=2121
+2026-12-27 19:56:37 [info     ] starting_honeypot              port=2121 service=FTP
+2026-12-27 19:56:37 [info     ] honeypot_started               host=127.0.0.1 port=2121 service=FTP
+2026-12-27 19:56:37 [info     ] honeypot_service_registered    name=TELNET port=2323
+2026-12-27 19:56:37 [info     ] starting_honeypot              port=2323 service=TELNET
+2026-12-27 19:56:37 [info     ] honeypot_started               host=127.0.0.1 port=2323 service=TELNET
+2026-12-27 19:56:37 [info     ] honeypot_service_registered    name=DB port=9090
+2026-12-27 19:56:37 [info     ] starting_honeypot              port=9090 service=DB
+2026-12-27 19:56:37 [info     ] honeypot_started               host=127.0.0.1 port=9090 service=DB
+2026-12-27 19:56:37 [info     ] all_honeypots_started          count=4
+2026-12-27 19:56:37 [info     ] agent_ready                    host=127.0.0.1 pid=31576 port=18765
