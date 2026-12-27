@@ -1,3 +1,13 @@
+FROM node:20-alpine AS dashboard-build
+
+WORKDIR /app/dashboard
+
+COPY dashboard/package.json dashboard/package-lock.json ./
+RUN npm ci
+
+COPY dashboard/ ./
+RUN npm run build
+
 FROM python:3.12-slim
 
 WORKDIR /app
@@ -13,6 +23,7 @@ RUN pip install --no-cache-dir --upgrade pip \
     && pip install --no-cache-dir -r requirements.txt
 
 COPY . .
+COPY --from=dashboard-build /app/backend/dashboard/ /app/backend/dashboard/
 
 RUN mkdir -p /app/data /app/logs /app/reports/generated \
     && useradd --create-home --shell /bin/bash app \

@@ -44,6 +44,34 @@ describe('authentication UI', () => {
     expect(mockLogin).toHaveBeenCalledWith('analyst@example.com', 'wrong-password');
   });
 
+  it('authenticates through the backend and does not offer embedded demo credentials', async () => {
+    const user = userEvent.setup();
+    mockLogin.mockResolvedValueOnce(undefined);
+    render(
+      <MemoryRouter
+        initialEntries={['/login']}
+        future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
+      >
+        <Routes>
+          <Route path="/login" element={<Login />} />
+          <Route path="/" element={<p>Authenticated dashboard</p>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await user.type(screen.getByLabelText('Email or username'), 'admin@example.test');
+    await user.type(screen.getByLabelText('Password'), 'SyntheticValidPass123');
+    expect(screen.queryByRole('button', { name: /demo sign in/i })).toBeNull();
+    expect(document.body.textContent).not.toContain('honeytrap-admin');
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+
+    expect(await screen.findByText('Authenticated dashboard')).toBeInTheDocument();
+    expect(mockLogin).toHaveBeenCalledWith(
+      'admin@example.test',
+      'SyntheticValidPass123',
+    );
+  });
+
   it('validates confirmation and terms before registration', async () => {
     const user = userEvent.setup();
     render(<MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><Signup /></MemoryRouter>);

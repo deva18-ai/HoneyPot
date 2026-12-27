@@ -47,7 +47,7 @@ async def export_events_csv(
     result = await db.execute(query)
     events = result.scalars().all()
 
-    filename = f"honeytrap_events_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
+    filename = f"honeytrap_events_{datetime.now(UTC).strftime('%Y%m%d_%H%M%S')}.csv"
     filepath = REPORT_DIR / filename
 
     fields = [
@@ -121,7 +121,7 @@ async def export_incidents_csv(
     result = await db.execute(query)
     incidents = result.scalars().all()
 
-    filename = f"honeytrap_incidents_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
+    filename = f"honeytrap_incidents_{datetime.now(UTC).strftime('%Y%m%d_%H%M%S')}.csv"
     filepath = REPORT_DIR / filename
 
     fields = [
@@ -183,7 +183,7 @@ async def export_events_json(
     )
     events = result.scalars().all()
 
-    filename = f"honeytrap_events_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
+    filename = f"honeytrap_events_{datetime.now(UTC).strftime('%Y%m%d_%H%M%S')}.json"
     filepath = REPORT_DIR / filename
 
     data = []

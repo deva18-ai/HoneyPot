@@ -3,6 +3,21 @@ import { Link, useNavigate } from 'react-router-dom';
 import { AlertCircle, Eye, EyeOff, Loader2, Shield } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
+function getLoginErrorDetail(error: unknown): string | undefined {
+  if (typeof error !== 'object' || error === null || !('response' in error)) {
+    return undefined;
+  }
+  const response = error.response;
+  if (typeof response !== 'object' || response === null || !('data' in response)) {
+    return undefined;
+  }
+  const data = response.data;
+  if (typeof data !== 'object' || data === null || !('detail' in data)) {
+    return undefined;
+  }
+  return typeof data.detail === 'string' ? data.detail : undefined;
+}
+
 export function Login() {
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
@@ -19,23 +34,9 @@ export function Login() {
     try {
       await login(identifier.trim(), password);
       navigate('/', { replace: true });
-    } catch (err: any) {
-      setError(err.response?.data?.detail || 'Unable to sign in. Check your details and try again.');
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const handleDemoSignIn = async () => {
-    setError('');
-    setIsLoading(true);
-    setIdentifier('admin');
-    setPassword('honeytrap-admin');
-    try {
-      await login('admin', 'honeytrap-admin');
-      navigate('/', { replace: true });
-    } catch (err: any) {
-      setError(err.response?.data?.detail || 'Demo sign in failed. Check backend database setup.');
+    } catch (err: unknown) {
+      const detail = getLoginErrorDetail(err);
+      setError(detail || 'Unable to sign in. Check your details and try again.');
     } finally {
       setIsLoading(false);
     }
@@ -67,14 +68,12 @@ export function Login() {
           <button type="submit" className="btn-primary w-full py-3" disabled={isLoading}>
             {isLoading ? <span className="flex justify-center items-center gap-2"><Loader2 className="w-5 h-5 animate-spin" /> Signing in…</span> : 'Sign in'}
           </button>
-          <button type="button" onClick={handleDemoSignIn} className="btn-secondary w-full py-2.5" disabled={isLoading}>
-            Demo Sign In (admin)
-          </button>
         </form>
-        {import.meta.env.DEV && import.meta.env.VITE_SHOW_DEMO_HINTS === 'true' && <p className="mt-5 rounded-lg bg-gray-50 border border-gray-200 p-3 text-sm text-gray-600">Configured local demo accounts may be available. Ask the administrator for the credentials.</p>}
+
         <p className="mt-6 text-center text-sm text-gray-600">New to HoneyTrap? <Link className="font-medium text-primary-600 hover:underline" to="/signup">Create an account</Link></p>
         <p className="mt-6 text-center text-xs text-gray-500">Local defensive monitoring workspace</p>
       </section>
     </main>
   );
 }
+
