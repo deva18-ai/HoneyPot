@@ -167,7 +167,8 @@ MITRE_TECHNIQUES = [
     ),
     (
         "T1222.002",
-        "File and Directory Permissions Modification: Linux and Mac File and Directory Permissions Modification",
+        "File and Directory Permissions Modification: Linux and Mac "
+        + "File and Directory Permissions Modification",
         "Defense Evasion",
         "Linux/macOS",
         "chmod/chown monitoring",

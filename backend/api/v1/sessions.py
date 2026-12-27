@@ -1,12 +1,11 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from backend.api.deps import get_current_active_user
-from backend.db.session import get_db
+from backend.api.deps import ACTIVE_USER_DEPENDENCY, DB_DEPENDENCY
 from backend.models import Event, Session, User
 from backend.schemas import PaginatedResponse, SessionResponse
 
@@ -22,8 +21,8 @@ async def list_sessions(
     risk_level: str | None = None,
     start_time: datetime | None = None,
     end_time: datetime | None = None,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = DB_DEPENDENCY,
+    current_user: User = ACTIVE_USER_DEPENDENCY,
 ):
     query = select(Session)
 
@@ -41,7 +40,7 @@ async def list_sessions(
     query = query.order_by(desc(Session.started_at))
 
     count_query = select(func.count()).select_from(query.subquery())
-    total = (await db.execute(count_query)).scalar()
+    total = (await db.execute(count_query)).scalar_one()
 
     query = query.offset((page - 1) * page_size).limit(page_size)
     result = await db.execute(query)
@@ -59,10 +58,10 @@ async def list_sessions(
 @router.get("/stats/summary")
 async def get_session_stats(
     hours: int = Query(24, ge=1, le=168),
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = DB_DEPENDENCY,
+    current_user: User = ACTIVE_USER_DEPENDENCY,
 ):
-    start_time = datetime.now(timezone.utc) - timedelta(hours=hours)
+    start_time = datetime.now(UTC) - timedelta(hours=hours)
 
     total = await db.execute(
         select(func.count()).where(Session.started_at >= start_time)
@@ -94,8 +93,8 @@ async def get_session_stats(
 
     return {
         "total_sessions": total.scalar(),
-        "by_service": dict(by_service.all()),
-        "by_risk_level": dict(by_risk.all()),
+        "by_service": {row[0]: row[1] for row in by_service.all()},
+        "by_risk_level": {row[0]: row[1] for row in by_risk.all()},
         "avg_events_per_session": round(avg_events.scalar() or 0, 2),
         "top_source_ips": [{"ip": ip, "count": cnt} for ip, cnt in top_ips.all()],
         "time_range_hours": hours,
@@ -105,8 +104,8 @@ async def get_session_stats(
 @router.get("/{session_id}", response_model=SessionResponse)
 async def get_session(
     session_id: int,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = DB_DEPENDENCY,
+    current_user: User = ACTIVE_USER_DEPENDENCY,
 ):
     result = await db.execute(
         select(Session)
@@ -122,14 +121,11 @@ async def get_session(
 @router.get("/{session_id}/events")
 async def get_session_events(
     session_id: int,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = DB_DEPENDENCY,
+    current_user: User = ACTIVE_USER_DEPENDENCY,
 ):
     result = await db.execute(
         select(Event).where(Event.session_id == session_id).order_by(Event.timestamp)
     )
     events = result.scalars().all()
     return {"session_id": session_id, "events": events}
-
-
-from backend.models import User

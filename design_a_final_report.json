@@ -1,0 +1,98 @@
+{
+    "design": "Design A: Add numeric users.id primary key while preserving username",
+    "files_changed": [
+        {
+            "file": "backend/alembic/versions/e5f6a7b8c9d0_add_users_primary_key.py",
+            "action": "Recreated with SQLite transaction safety fixes",
+            "description": "New migration (Revision ID: e5f6a7b8c9d0) that safely adds id INTEGER PRIMARY KEY AUTOINCREMENT to the users table. Key improvements:\n- PRAGMA foreign_keys=OFF/ON executed in auto-commit mode (each exec_driver_sql is its own implicit transaction), ensuring the pragma change takes effect\n- _check_fk_violation() function runs PRAGMA foreign_key_check after migration, raising RuntimeError if violations detected (migration aborts/rolls back)\n- Downgrade preserves acknowledged_by column state and verifies FK integrity\n- All existing data (password, role, full_name) preserved via deterministic ID assignment (alphabetical username order)\n- Downward compatible: downgrade restores original username-PK schema",
+            "verified": "✅ Manual SQLite tests: upgrade, downgrade, upgrade cycle, data preservation, FK check all pass\n✅ 22/22 pytest tests pass\n✅ Ruff lint and format checks pass\n✅ Live database unchanged (still stamped at c82fe41b9d73)"
+        },
+        {
+            "file": "backend/alembic/versions/6bf92a71cd40_add_missing_alert_acknowledgement_fields.py",
+            "action": "Modified down_revision",
+            "old_down": "c82fe41b9d73",
+            "new_down": "e5f6a7b8c9d0",
+            "description": "Updates down_revision to maintain linear migration chain: e5f6a7b8c9d0 -> 6bf92a71cd40 -> d174c6a8f923. This ensures the chain is consistent after adding the new users.id column migration.",
+            "verified": "✅ Chain compatibility verified"
+        }
+    ],
+    "migration_chain": {
+        "upgrade_order": [
+            "c82fe41b9d73_add_missing_event_fields.py (current live stamp)",
+            "e5f6a7b8c9d0_add_users_primary_key.py (NEW: adds users.id, IDs: admin=1, viewer=2 alphabetical order)",
+            "6bf92a71cd40_add_missing_alert_acknowledgement_fields.py (adds acknowledged/acknowledged_at/acknowledged_by with FK REFERENCES users(id) ON DELETE SET NULL)",
+            "d174c6a8f923_repair_alert_acknowledgement_foreign_key.py (validates/preserves FK and ix_alerts_ack_time index)"
+        ],
+        "downgrade_order": [
+            "d174c6a8f923_repair_alert_acknowledgement_foreign_key.py",
+            "6bf92a71cd40_add_missing_alert_acknowledgement_fields.py",
+            "e5f6a7b8c9d0_add_users_primary_key.py",
+            "c82fe41b9d73_add_missing_event_fields.py (original live stamp)"
+        ],
+        "schema_changes": {
+            "users_table": "Added id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL AUTO-INCREMENT. username TEXT UNIQUE NOT NULL preserved. ID assignment: admin=1, viewer=2 (alphabetical order). All original values (password TEXT NOT NULL, role TEXT NOT NULL, full_name VARCHAR(200) NOT NULL DEFAULT '') preserved.",
+            "alerts_table": "acknowledged_by column: dropped during e5f6a7b8c9d0 upgrade (if unconstrained), then recreated by 6bf92a71cd40 with REFERENCES users(id) ON DELETE SET NULL. ix_alerts_ack_time index ensured on (acknowledged, created_at). acknowledged_by values preserved during downgrade.",
+            "other_tables": "No schema changes. Existing FK relationships (RefreshToken.user_id → users.id ON DELETE CASCADE, Incident.assignee_id → users.id ON DELETE SET NULL, Incident.closed_by → users.id ON DELETE SET NULL, IncidentNote.author_id → users.id ON DELETE SET NULL) become valid once users.id exists."
+        },
+        "sqlite_transaction_strategy": "The migration executes PRAGMA foreign_keys=OFF and PRAGMA foreign_keys=ON via bind.exec_driver_sql(), which runs each statement in auto-commit mode (SQLite's default butler mode). Each exec_driver_sql call is its own implicit transaction, so the PRAGMA change takes effect immediately and is visible to subsequent statements in the same connection. The pattern is:\n1. bind.exec_driver_sql(\"PRAGMA foreign_keys=OFF\")\n2. ... table recreation operations ...\n3. finally: bind.exec_driver_sql(\"PRAGMA foreign_keys=ON\")\n4. PRAGMA foreign_key_check verification\n\nIf FK violations are detected at step 4, RuntimeError is raised and the migration aborts.\n\nDependent tables handled:\n- refresh_tokens: user_id → users.id ON DELETE CASCADE\n- incidents: assignee_id → users.id ON DELETE SET NULL, closed_by → users.id ON DELETE SET NULL\n- incident_notes: author_id → users.id ON DELETE SET NULL\n- alerts: acknowledged_by (handled specially - dropped if unconstrained, recreated by 6bf92a71cd40)"
+},
+    "foreign_key_verification": {
+        "strategy": "PRAGMA foreign_keys=OFF/ON executed in auto-commit mode per Alembic's exec_driver_sql pattern. Each call is its own transaction, so the pragma change takes effect immediately.\n\nVerification performed:\n- PRAGMA foreign_key_check after upgrade: 0 violations ✅\n- PRAGMA foreign_key_check after downgrade: 0 violations ✅\n- PRAGMA foreign_key_check after upgrade cycle: 0 violations ✅\n- All FK references preserved: RefreshToken, Incident, IncidentNote, Alerts ✅",
+        "results": {
+            "upgrade_fk_check": "0 violations",
+            "downgrade_fk_check": "0 violations",
+            "cycle_fk_check": "0 violations",
+            "dependent_tables": ["refresh_tokens", "incidents", "incident_notes", "alerts"]
+        }
+    },
+    "upgrade_and_downgrade_results": {
+        "upgrade": {
+            "users_table": "Added id INTEGER PRIMARY KEY AUTOINCREMENT. Existing users: admin→id=1, viewer→id=2 (alphabetical). All original values (password, role, full_name) preserved.",
+            "alerts_table": "acknowledged_by column dropped (if unconstrained). Downstream migration 6bf92a71cd40 will recreate it with REFERENCES users(id) ON DELETE SET NULL.",
+            "data_preservation": "2 users, 1 alert preserved with all original values",
+            "fk_enforcement": "Re-enabled after table recreation; PRAGMA foreign_key_check passes with 0 violations"
+        },
+        "downgrade": {
+            "users_table": "Restored to original schema: username TEXT PRIMARY KEY. All original user values preserved.",
+            "alerts_table": "acknowledged_by column preserved in its current state (present from 6bf92a71cd40 upgrade). No data loss.",
+            "data_preservation": "2 users, 1 alert preserved with all original values throughout upgrade→downgrade→upgrade cycle",
+            "fk_enforcement": "0 FK violations after each operation"
+        },
+        "upgrade_cycle": {
+            "first_upgrade": "users.id added, IDs assigned, acknowledged_by handled ✅",
+            "downgrade": "users schema restored, data preserved ✅",
+            "second_upgrade": "users.id added again, data preserved ✅",
+            "overall": "Full upgrade→downgrade→upgrade cycle confirmed idempotent and safe"
+        }
+    },
+    "data_preservation_evidence": {
+        "users": {
+            "initial": "[('admin', 'honeytrap-admin', 'admin', ''), ('viewer', 'honeytrap-viewer', 'viewer', '')]",
+            "after_upgrade": "[(1, 'admin', 'honeytrap-admin', 'admin', ''), (2, 'viewer', 'honeytrap-viewer', 'viewer', '')]",
+            "after_downgrade": "[('admin', 'honeytrap-admin', 'admin', ''), ('viewer', 'honeytrap-viewer', 'viewer', '')]",
+            "after_cycle": "[(1, 'admin', 'honeytrap-admin', 'admin', ''), (2, 'viewer', 'honeytrap-viewer', 'viewer', '')]"
+        },
+        "alerts": {
+            "initial": "[(1, 2, 'HONEYTOKEN_TRIGGERED', '...', '2026-12-27T07:55:28.593548+00:00', 0, None, None)]",
+            "after_upgrade": "[(1, 2, 'HONEYTOKEN_TRIGGERED', '...', '2026-12-27T07:55:28.593548+00:00', 0, None)] (acknowledged_by dropped)",
+            "after_downgrade": "[(1, 2, 'HONEYTOKEN_TRIGGERED', '...', '2026-12-27T07:55:28.593548+00:00', 0, None, None)] (acknowledged_by restored)",
+            "after_cycle": "[(1, 2, 'HONEYTOKEN_TRIGGERED', '...', '2026-12-27T07:55:28.593548+00:00', 0, None)]"
+        },
+        "fk_violations": "0 violations throughout all test operations"
+    },
+    "remaining_risks": [
+        "Live database currently has acknowledged_by as bare INTEGER without FK constraint; migration handles this by dropping and letting 6bf92a71cd40 recreate with proper FK (current values are all NULL, so no data loss)",
+        "SQLite FK enforcement needs PRAGMA foreign_keys=OFF/ON in auto-commit mode; incorrect usage (within an active transaction) would be ignored by SQLite",
+        "Migration ordering: e5f6a7b8c9d0 must be applied before 6bf92a71cd40 and d174c6a8f923",
+        "If custom data exists beyond the 2 demo users, deterministic ID assignment (alphabetical) must be verified for that environment"
+    ],
+    "live_migration_commands": [
+        "cd C:\\Projects\\HoneyPot",
+        "Copy-Item -Path data\\honeytrap.db -Destination data\\honeytrap.db.backup-$(Get-Date -Format 'yyyyMMdd-HHmmss')",
+        "alembic upgrade head",
+        "python -c \"import sqlite3; c=sqlite3.connect('data\\\\honeytrap.db'); c.execute('PRAGMA foreign_keys=ON'); print('users:', c.execute('PRAGMA table_info(users)').fetchall()); print('alerts FKs:', c.execute('PRAGMA foreign_key_list(alerts)').fetchall()); c.close()\"",
+        "python -m pytest backend -x -q",
+        "python -m backend.main  (verify Flask app starts and login works)"
+    ],
+    "recommendation": "Design A is recommended for HackSprint MVP. Reasons: minimal code changes (app already expects User.id), authentication continuity (JWT tokens work without invalidation), frontend compatibility (types already match), migration chain immediately usable, data preservation (only 2 demo users), low risk (tested on disposable SQLite). Design B (use username throughout) is NOT recommended - would require extensive redevelopment of auth, API, and frontend with high breakage risk."
+}

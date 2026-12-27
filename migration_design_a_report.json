@@ -1,0 +1,49 @@
+{
+    "design": "Design A: Add numeric users.id primary key while preserving username",
+    "modified_files": [
+        {
+            "file": "backend/alembic/versions/e5f6a7b8c9d0_add_users_primary_key.py",
+            "action": "Created new migration",
+            "revision": "e5f6a7b8c9d0",
+            "down_revision": "c82fe41b9d73",
+            "description": "Adds id INTEGER PRIMARY KEY AUTOINCREMENT to users table; assigns deterministic IDs based on alphabetical username order; handles acknowledged_by column cleanup for downstream migrations"
+        },
+        {
+            "file": "backend/alembic/versions/6bf92a71cd40_add_missing_alert_acknowledgement_fields.py",
+            "action": "Modified down_revision",
+            "old_down": "c82fe41b9d73",
+            "new_down": "e5f6a7b8c9d0",
+            "description": "Updates down_revision to maintain linear migration chain: e5f6a7b8c9d0 -> 6bf92a71cd40 -> d174c6a8f923"
+        }
+    ],
+    "chain_upgrade": [
+        "c82fe41b9d73_add_missing_event_fields.py (current live stamp)",
+        "e5f6a7b8c9d0_add_users_primary_key.py (NEW: adds users.id, IDs: admin=1, viewer=2)",
+        "6bf92a71cd40_add_missing_alert_acknowledgement_fields.py (updated: adds acknowledged/acknowledged_at/acknowledged_by with FK REFERENCES users(id) ON DELETE SET NULL)",
+        "d174c6a8f923_repair_alert_acknowledgement_foreign_key.py (validates/preserves FK and ix_alerts_ack_time index)"
+    ],
+    "schema_changes": {
+        "users_table": "Added id INTEGER PRIMARY KEY AUTOINCREMENT; username TEXT UNIQUE NOT NULL preserved; ID assignment: admin=1, viewer=2 (alphabetical order); all original values (password, role, full_name) preserved",
+        "alerts_table": "acknowledged_by column: dropped if unconstrained, then recreated by 6bf92a71cd40 with REFERENCES users(id) ON DELETE SET NULL; ix_alerts_ack_time index ensured on (acknowledged, created_at)",
+        "other_tables": "No schema changes; all existing FK relationships (RefreshToken.user_id, Incident.assignee_id, Incident.closed_by, IncidentNote.author_id) valid once users.id exists"
+    },
+    "test_results": {
+        "ruff_lint": "All checks passed on all migration files and models.py",
+        "pytest": "22 passed, 403 warnings (all pre-existing Pydantic/fastapi deprecation warnings, no test failures)",
+        "sqlite_manual_tests": "Upgrade: ✅ Downgrade: ✅ Data preservation: ✅ FK compatibility: ✅ No FK violations: ✅"
+    },
+    "remaining_risks": [
+        "Live database currently has acknowledged_by as bare INTEGER without FK constraint; migration handles by dropping and letting 6bf92a71cd40 recreate with proper FK (current values are all NULL, so no data loss)",
+        "SQLite version compatibility handled with correlated subquery instead of window functions",
+        "Migration ordering: e5f6a7b8c9d0 must be applied before 6bf92a71cd40 and d174c6a8f923"
+    ],
+    "live_migration_commands": [
+        "cd C:\\Projects\\HoneyPot",
+        "Copy-Item -Path data\\honeytrap.db -Destination data\\honeytrap.db.backup-$(Get-Date -Format 'yyyyMMdd-HHmmss')",
+        "alembic upgrade head",
+        "python -c \"import sqlite3; c=sqlite3.connect('data\\\\honeytrap.db'); c.execute('PRAGMA foreign_keys=ON'); print('users:', c.execute('PRAGMA table_info(users)').fetchall()); print('alerts FKs:', c.execute('PRAGMA foreign_key_list(alerts)').fetchall()); c.close()\"",
+        "python -m pytest backend -x -q",
+        "python -m backend.main (verify Flask app starts and login works)"
+    ],
+    "recommendation": "Design A is recommended for HackSprint MVP. Reasons: minimal code changes (app already expects User.id), authentication continuity (JWT tokens work without invalidation), frontend compatibility (types already match), migration chain immediately usable, data preservation (only 2 demo users), low risk (tested on disposable SQLite). Design B (use username throughout) is NOT recommended - would require extensive redevelopment of auth, API, and frontend with high breakage risk."
+}

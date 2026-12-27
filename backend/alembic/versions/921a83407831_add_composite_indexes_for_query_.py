@@ -8,8 +8,9 @@ Create Date: 2026-09-22 19:18:29.051100
 
 from collections.abc import Sequence
 
-from alembic import op
 import sqlalchemy as sa
+
+from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "921a83407831"
@@ -28,7 +29,11 @@ def upgrade() -> None:
         ("ix_events_service_time", "events", ["service", "timestamp"]),
         ("ix_events_threat_score_time", "events", ["threat_score", "timestamp"]),
         ("ix_incidents_assignee_time", "incidents", ["assignee_id", "first_seen"]),
-        ("ix_incidents_classification_time", "incidents", ["classification", "first_seen"]),
+        (
+            "ix_incidents_classification_time",
+            "incidents",
+            ["classification", "first_seen"],
+        ),
         ("ix_incidents_ip_time", "incidents", ["source_ip", "first_seen"]),
         ("ix_incidents_status_risk", "incidents", ["status", "risk_level"]),
         ("ix_ip_stats_blocked_score", "ip_stats", ["is_blocked", "threat_score"]),
@@ -39,8 +44,21 @@ def upgrade() -> None:
     bind = op.get_bind()
     inspector = sa.inspect(bind)
     tables = set(inspector.get_table_names())
+    # Older SQLite databases can be stamped with this revision while their
+    # events table still lacks the nullable classification column. Add it
+    # before creating the composite index below.
+    if "events" in tables and "classification" not in {
+        column["name"] for column in inspector.get_columns("events")
+    }:
+        op.add_column(
+            "events", sa.Column("classification", sa.String(200), nullable=True)
+        )
+        inspector = sa.inspect(bind)
     for name, table, columns in indexes:
         if table not in tables:
+            continue
+        available_columns = {column["name"] for column in inspector.get_columns(table)}
+        if not set(columns).issubset(available_columns):
             continue
         existing = {index["name"] for index in inspector.get_indexes(table)}
         if name not in existing:

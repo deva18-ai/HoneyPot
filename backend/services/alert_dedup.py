@@ -1,5 +1,5 @@
 import hashlib
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import structlog
 
@@ -12,7 +12,7 @@ logger = structlog.get_logger()
 class AlertDeduplicationService:
     def __init__(self, window_seconds: int = 300):
         self.window_seconds = window_seconds
-        self._cache = {}
+        self._cache: dict[str, tuple[datetime, int]] = {}
 
     def _generate_dedup_key(
         self, alert_type: str, source_ip: str, classification: str
@@ -24,7 +24,7 @@ class AlertDeduplicationService:
         self, alert_type: str, source_ip: str, classification: str, event_id: int
     ) -> bool:
         dedup_key = self._generate_dedup_key(alert_type, source_ip, classification)
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
 
         if dedup_key in self._cache:
             last_alert_time, count = self._cache[dedup_key]

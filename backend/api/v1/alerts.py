@@ -1,12 +1,15 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import and_, desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from backend.api.deps import get_current_active_user, require_admin
-from backend.db.session import get_db
+from backend.api.deps import (
+    ACTIVE_USER_DEPENDENCY,
+    ADMIN_USER_DEPENDENCY,
+    DB_DEPENDENCY,
+)
 from backend.models import Alert, User
 from backend.schemas import AlertResponse, PaginatedResponse
 
@@ -21,8 +24,8 @@ async def list_alerts(
     acknowledged: bool | None = None,
     start_time: datetime | None = None,
     end_time: datetime | None = None,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = DB_DEPENDENCY,
+    current_user: User = ACTIVE_USER_DEPENDENCY,
 ):
     query = select(Alert).options(selectinload(Alert.event))
 
@@ -38,7 +41,7 @@ async def list_alerts(
     query = query.order_by(desc(Alert.created_at))
 
     count_query = select(func.count()).select_from(query.subquery())
-    total = (await db.execute(count_query)).scalar()
+    total = (await db.execute(count_query)).scalar_one()
 
     query = query.offset((page - 1) * page_size).limit(page_size)
     result = await db.execute(query)
@@ -56,10 +59,10 @@ async def list_alerts(
 @router.get("/stats/summary")
 async def get_alert_stats(
     hours: int = Query(24, ge=1, le=168),
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = DB_DEPENDENCY,
+    current_user: User = ACTIVE_USER_DEPENDENCY,
 ):
-    start_time = datetime.now(timezone.utc) - timedelta(hours=hours)
+    start_time = datetime.now(UTC) - timedelta(hours=hours)
 
     total = await db.execute(select(func.count()).where(Alert.created_at >= start_time))
 
@@ -96,8 +99,8 @@ async def get_alert_stats(
 
     return {
         "total_alerts": total.scalar(),
-        "by_type": dict(by_type.all()),
-        "acknowledged_stats": dict(ack_stats.all()),
+        "by_type": {row[0]: row[1] for row in by_type.all()},
+        "acknowledged_stats": {row[0]: row[1] for row in ack_stats.all()},
         "recent_critical": [
             AlertResponse.model_validate(a) for a in recent_critical.scalars().all()
         ],
@@ -108,8 +111,8 @@ async def get_alert_stats(
 @router.patch("/{alert_id}/acknowledge")
 async def acknowledge_alert(
     alert_id: int,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_admin),
+    db: AsyncSession = DB_DEPENDENCY,
+    current_user: User = ADMIN_USER_DEPENDENCY,
 ):
     result = await db.execute(select(Alert).where(Alert.id == alert_id))
     alert = result.scalar_one_or_none()
@@ -117,7 +120,7 @@ async def acknowledge_alert(
         raise HTTPException(status_code=404, detail="Alert not found")
 
     alert.acknowledged = True
-    alert.acknowledged_at = datetime.now(timezone.utc)
+    alert.acknowledged_at = datetime.now(UTC)
     alert.acknowledged_by = current_user.id
     await db.commit()
     return {"message": "Alert acknowledged"}
@@ -126,8 +129,8 @@ async def acknowledge_alert(
 @router.patch("/{alert_id}/unacknowledge")
 async def unacknowledge_alert(
     alert_id: int,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_admin),
+    db: AsyncSession = DB_DEPENDENCY,
+    current_user: User = ADMIN_USER_DEPENDENCY,
 ):
     result = await db.execute(select(Alert).where(Alert.id == alert_id))
     alert = result.scalar_one_or_none()
@@ -144,19 +147,16 @@ async def unacknowledge_alert(
 @router.post("/bulk-acknowledge")
 async def bulk_acknowledge_alerts(
     alert_ids: list[int],
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_admin),
+    db: AsyncSession = DB_DEPENDENCY,
+    current_user: User = ADMIN_USER_DEPENDENCY,
 ):
     result = await db.execute(select(Alert).where(Alert.id.in_(alert_ids)))
     alerts = result.scalars().all()
 
     for alert in alerts:
         alert.acknowledged = True
-        alert.acknowledged_at = datetime.now(timezone.utc)
+        alert.acknowledged_at = datetime.now(UTC)
         alert.acknowledged_by = current_user.id
 
     await db.commit()
     return {"message": f"Acknowledged {len(alerts)} alerts"}
-
-
-from backend.models import User

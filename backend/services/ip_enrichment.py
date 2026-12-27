@@ -1,5 +1,5 @@
-from datetime import datetime, timedelta, timezone
-from typing import Any
+from datetime import UTC, datetime, timedelta
+from typing import Any, cast
 
 import structlog
 from sqlalchemy import select
@@ -24,20 +24,20 @@ class IPEnrichmentService:
                 select(EnrichmentCache)
                 .where(EnrichmentCache.cache_key == cache_key)
                 .where(EnrichmentCache.cache_type == cache_type)
-                .where(EnrichmentCache.expires_at > datetime.now(timezone.utc))
+                .where(EnrichmentCache.expires_at > datetime.now(UTC))
             )
             cache = result.scalar_one_or_none()
-            if cache:
+            if cache and cache.data is not None:
                 import json
 
-                return json.loads(cache.data)
+                return cast(dict[str, Any], json.loads(cache.data))
         return None
 
     async def _set_cache(self, cache_key: str, cache_type: str, data: dict[str, Any]):
         import json
 
         async with async_session_maker() as db:
-            expires_at = datetime.now(timezone.utc) + timedelta(seconds=self.cache_ttl)
+            expires_at = datetime.now(UTC) + timedelta(seconds=self.cache_ttl)
             cache = EnrichmentCache(
                 cache_key=cache_key,
                 cache_type=cache_type,
@@ -85,7 +85,7 @@ class IPEnrichmentService:
                         enriched["reputation_score"] = data.get("data", {}).get(
                             "abuseConfidenceScore", 0
                         )
-            except Exception as e:  # noqa: BLE001
+            except (aiohttp.ClientError, OSError, TimeoutError, ValueError) as e:
                 logger.warning("abuseipdb_enrichment_failed", ip=ip, error=str(e))
 
         await self._set_cache(cache_key, "ip_enrichment", enriched)

@@ -1,7 +1,6 @@
 import hashlib
 import json
 import threading
-from datetime import datetime, timezone
 
 from detector.engine import analyze_event
 

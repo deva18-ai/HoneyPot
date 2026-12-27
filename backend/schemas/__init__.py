@@ -1,11 +1,11 @@
 from datetime import datetime
-from enum import Enum
-from typing import Any, List
+from enum import StrEnum
+from typing import Any
 
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
 
-class UserRole(str, Enum):
+class UserRole(StrEnum):
     ADMIN = "admin"
     ANALYST = "analyst"
     VIEWER = "viewer"
@@ -34,7 +34,9 @@ class PublicUserCreate(BaseModel):
     @field_validator("password")
     @classmethod
     def password_has_variety(cls, value: str) -> str:
-        if not any(char.isalpha() for char in value) or not any(char.isdigit() for char in value):
+        if not any(char.isalpha() for char in value) or not any(
+            char.isdigit() for char in value
+        ):
             raise ValueError("Password must contain at least one letter and one number")
         return value
 
@@ -96,7 +98,9 @@ class PasswordChange(BaseModel):
     @field_validator("new_password")
     @classmethod
     def password_has_variety(cls, value: str) -> str:
-        if not any(char.isalpha() for char in value) or not any(char.isdigit() for char in value):
+        if not any(char.isalpha() for char in value) or not any(
+            char.isdigit() for char in value
+        ):
             raise ValueError("Password must contain at least one letter and one number")
         return value
 
@@ -230,7 +234,7 @@ class IPStatsResponse(IPStatsBase):
         from_attributes = True
 
 
-class IncidentStatus(str, Enum):
+class IncidentStatus(StrEnum):
     OPEN = "open"
     IN_PROGRESS = "in_progress"
     RESOLVED = "resolved"
@@ -238,7 +242,7 @@ class IncidentStatus(str, Enum):
     FALSE_POSITIVE = "false_positive"
 
 
-class RiskLevel(str, Enum):
+class RiskLevel(StrEnum):
     LOW = "LOW"
     MEDIUM = "MEDIUM"
     HIGH = "HIGH"

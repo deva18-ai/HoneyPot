@@ -186,7 +186,7 @@ class PersistenceStage(DetectionStage):
 
 
 class DetectionPipeline:
-    def __init__(self, stages: List[DetectionStage] = None):
+    def __init__(self, stages: List[DetectionStage] | None = None):
         self.stages = stages or [
             EnrichmentStage(),
             ClassificationStage(),
@@ -194,7 +194,11 @@ class DetectionPipeline:
             PersistenceStage(),
         ]
     
-    async def run(self, event_data: Dict[str, Any], recent_events: List[Dict[str, Any]] = None) -> DetectionContext:
+    async def run(
+        self,
+        event_data: Dict[str, Any],
+        recent_events: List[Dict[str, Any]] | None = None,
+    ) -> DetectionContext:
         context = DetectionContext(
             event_data=event_data,
             recent_events=recent_events or [],
@@ -205,6 +209,10 @@ class DetectionPipeline:
                 context = await stage.process(context)
             except Exception as e:
                 logger.error("pipeline_stage_failed", stage=stage.__class__.__name__, error=str(e))
+
+        for event in [context.event_data, *context.recent_events]:
+            if event.get("password"):
+                event["password"] = "***REDACTED***"
         
         return context
 
@@ -212,5 +220,7 @@ class DetectionPipeline:
 pipeline = DetectionPipeline()
 
 
-async def process_event(event_data: Dict[str, Any], recent_events: List[Dict[str, Any]] = None) -> DetectionContext:
+async def process_event(
+    event_data: Dict[str, Any], recent_events: List[Dict[str, Any]] | None = None
+) -> DetectionContext:
     return await pipeline.run(event_data, recent_events)

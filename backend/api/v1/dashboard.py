@@ -1,11 +1,10 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Query
 from sqlalchemy import and_, desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.api.deps import get_current_active_user
-from backend.db.session import get_db
+from backend.api.deps import ACTIVE_USER_DEPENDENCY, DB_DEPENDENCY
 from backend.models import (
     Alert,
     Event,
@@ -20,13 +19,11 @@ router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 @router.get("/stats", response_model=DashboardStats)
 async def get_dashboard_stats(
     hours: int = Query(24, ge=1, le=720),
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = DB_DEPENDENCY,
+    current_user: User = ACTIVE_USER_DEPENDENCY,
 ):
-    start_time = datetime.now(timezone.utc) - timedelta(hours=hours)
-    day_start = datetime.now(timezone.utc).replace(
-        hour=0, minute=0, second=0, microsecond=0
-    )
+    start_time = datetime.now(UTC) - timedelta(hours=hours)
+    day_start = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
 
     total_incidents = await db.execute(
         select(func.count()).where(Incident.first_seen >= start_time)
@@ -37,14 +34,14 @@ async def get_dashboard_stats(
         .where(Incident.first_seen >= start_time)
         .group_by(Incident.risk_level)
     )
-    risk_counts = dict(by_risk.all())
+    risk_counts: dict[str, int] = {row[0]: row[1] for row in by_risk.all()}
 
     by_status = await db.execute(
         select(Incident.status, func.count())
         .where(Incident.first_seen >= start_time)
         .group_by(Incident.status)
     )
-    status_counts = dict(by_status.all())
+    status_counts: dict[str, int] = {row[0]: row[1] for row in by_status.all()}
 
     unique_sources = await db.execute(
         select(func.count(func.distinct(Incident.source_ip))).where(
@@ -54,7 +51,7 @@ async def get_dashboard_stats(
 
     events_last_hour = await db.execute(
         select(func.count()).where(
-            Event.timestamp >= datetime.now(timezone.utc) - timedelta(hours=1)
+            Event.timestamp >= datetime.now(UTC) - timedelta(hours=1)
         )
     )
 
@@ -76,7 +73,7 @@ async def get_dashboard_stats(
 
     attack_trend = []
     for i in range(hours):
-        bucket_start = datetime.now(timezone.utc) - timedelta(hours=hours - i)
+        bucket_start = datetime.now(UTC) - timedelta(hours=hours - i)
         bucket_end = bucket_start + timedelta(hours=1)
 
         count = await db.execute(
@@ -126,10 +123,10 @@ async def get_dashboard_stats(
         high_incidents=risk_counts.get("HIGH", 0),
         medium_incidents=risk_counts.get("MEDIUM", 0),
         low_incidents=risk_counts.get("LOW", 0),
-        total_incidents=total_incidents.scalar(),
-        unique_sources=unique_sources.scalar(),
-        events_last_hour=events_last_hour.scalar(),
-        events_last_24h=events_last_24h.scalar(),
+        total_incidents=total_incidents.scalar_one(),
+        unique_sources=unique_sources.scalar_one(),
+        events_last_hour=events_last_hour.scalar_one(),
+        events_last_24h=events_last_24h.scalar_one(),
         avg_threat_score=round(avg_score.scalar() or 0, 2),
         top_classifications=[
             {"classification": c, "count": cnt} for c, cnt in top_classifications.all()
@@ -142,10 +139,10 @@ async def get_dashboard_stats(
 @router.get("/threat-overview")
 async def get_threat_overview(
     hours: int = Query(24, ge=1, le=168),
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = DB_DEPENDENCY,
+    current_user: User = ACTIVE_USER_DEPENDENCY,
 ):
-    start_time = datetime.now(timezone.utc) - timedelta(hours=hours)
+    start_time = datetime.now(UTC) - timedelta(hours=hours)
 
     kpis = {}
 
@@ -229,7 +226,7 @@ async def get_threat_overview(
             {"ip": ip, "event_count": cnt, "max_threat_score": max_score}
             for ip, cnt, max_score in top_attackers.all()
         ],
-        "attack_distribution": dict(attack_distribution.all()),
+        "attack_distribution": {row[0]: row[1] for row in attack_distribution.all()},
         "recent_incidents": [
             {
                 "incident_id": i.incident_id,
@@ -243,6 +240,3 @@ async def get_threat_overview(
             for i in recent_incidents.scalars().all()
         ],
     }
-
-
-from backend.models import User

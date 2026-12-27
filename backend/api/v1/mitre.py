@@ -1,9 +1,10 @@
-from fastapi import APIRouter, Depends, HTTPException, Query
+from datetime import UTC
+
+from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.api.deps import get_current_active_user
-from backend.db.session import get_db
+from backend.api.deps import ACTIVE_USER_DEPENDENCY, DB_DEPENDENCY
 from backend.models import MitreTechnique, User
 from backend.schemas import MitreTechniqueResponse, PaginatedResponse
 
@@ -17,8 +18,8 @@ async def list_mitre_techniques(
     tactic: str | None = None,
     search: str | None = None,
     is_subtechnique: bool | None = None,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = DB_DEPENDENCY,
+    current_user: User = ACTIVE_USER_DEPENDENCY,
 ):
     query = select(MitreTechnique)
 
@@ -35,7 +36,7 @@ async def list_mitre_techniques(
     query = query.order_by(MitreTechnique.technique_id)
 
     count_query = select(func.count()).select_from(query.subquery())
-    total = (await db.execute(count_query)).scalar()
+    total = (await db.execute(count_query)).scalar_one()
 
     query = query.offset((page - 1) * page_size).limit(page_size)
     result = await db.execute(query)
@@ -52,12 +53,12 @@ async def list_mitre_techniques(
 
 @router.get("/tactics")
 async def list_tactics(
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = DB_DEPENDENCY,
+    current_user: User = ACTIVE_USER_DEPENDENCY,
 ):
     result = await db.execute(
         select(MitreTechnique.tactic, func.count())
-        .where(MitreTechnique.is_subtechnique == False)
+        .where(MitreTechnique.is_subtechnique.is_(False))
         .group_by(MitreTechnique.tactic)
         .order_by(MitreTechnique.tactic)
     )
@@ -66,19 +67,20 @@ async def list_tactics(
 
 @router.get("/matrix")
 async def get_mitre_matrix(
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = DB_DEPENDENCY,
+    current_user: User = ACTIVE_USER_DEPENDENCY,
 ):
     result = await db.execute(
-        select(MitreTechnique).where(MitreTechnique.is_subtechnique == False)
+        select(MitreTechnique).where(MitreTechnique.is_subtechnique.is_(False))
     )
     techniques = result.scalars().all()
 
-    matrix = {}
+    matrix: dict[str, list[dict[str, object]]] = {}
     for t in techniques:
-        if t.tactic not in matrix:
-            matrix[t.tactic] = []
-        matrix[t.tactic].append(
+        tactic = t.tactic or "unknown"
+        if tactic not in matrix:
+            matrix[tactic] = []
+        matrix[tactic].append(
             {
                 "technique_id": t.technique_id,
                 "name": t.name,
@@ -87,14 +89,15 @@ async def get_mitre_matrix(
         )
 
     result = await db.execute(
-        select(MitreTechnique).where(MitreTechnique.is_subtechnique == True)
+        select(MitreTechnique).where(MitreTechnique.is_subtechnique.is_(True))
     )
     subtechniques = result.scalars().all()
 
     for t in subtechniques:
-        if t.tactic not in matrix:
-            matrix[t.tactic] = []
-        matrix[t.tactic].append(
+        tactic = t.tactic or "unknown"
+        if tactic not in matrix:
+            matrix[tactic] = []
+        matrix[tactic].append(
             {
                 "technique_id": t.technique_id,
                 "name": t.name,
@@ -108,14 +111,14 @@ async def get_mitre_matrix(
 
 @router.get("/coverage")
 async def get_mitre_coverage(
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = DB_DEPENDENCY,
+    current_user: User = ACTIVE_USER_DEPENDENCY,
 ):
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
     from backend.models import Event
 
-    start_time = datetime.now(timezone.utc) - timedelta(days=30)
+    start_time = datetime.now(UTC) - timedelta(days=30)
 
     result = await db.execute(
         select(Event.mitre_techniques)
@@ -146,8 +149,8 @@ async def get_mitre_coverage(
 @router.get("/{technique_id}", response_model=MitreTechniqueResponse)
 async def get_mitre_technique(
     technique_id: str,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = DB_DEPENDENCY,
+    current_user: User = ACTIVE_USER_DEPENDENCY,
 ):
     result = await db.execute(
         select(MitreTechnique).where(MitreTechnique.technique_id == technique_id)
@@ -156,6 +159,3 @@ async def get_mitre_technique(
     if not technique:
         raise HTTPException(status_code=404, detail="Technique not found")
     return technique
-
-
-from backend.models import User

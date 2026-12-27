@@ -1,16 +1,18 @@
+import asyncio
 import csv
+import io
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Query
+import structlog
+from fastapi import APIRouter, BackgroundTasks, Query
 from fastapi.responses import FileResponse
-from sqlalchemy import select
+from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.api.deps import get_current_active_user
+from backend.api.deps import ACTIVE_USER_DEPENDENCY, DB_DEPENDENCY
 from backend.core.config import get_settings
-from backend.db.session import get_db
 from backend.models import Event, Incident, User
 
 settings = get_settings()
@@ -18,6 +20,7 @@ router = APIRouter(prefix="/reports", tags=["reports"])
 
 REPORT_DIR = settings.REPORT_DIR
 REPORT_DIR.mkdir(parents=True, exist_ok=True)
+logger = structlog.get_logger()
 
 
 @router.get("/export/csv")
@@ -27,8 +30,8 @@ async def export_events_csv(
     end_time: datetime | None = None,
     source_ip: str | None = None,
     severity: str | None = None,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = DB_DEPENDENCY,
+    current_user: User = ACTIVE_USER_DEPENDENCY,
 ):
     query = select(Event).order_by(Event.timestamp)
 
@@ -65,29 +68,30 @@ async def export_events_csv(
         "confidence",
     ]
 
-    with open(filepath, "w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=fields)
-        writer.writeheader()
-        for e in events:
-            writer.writerow(
-                {
-                    "id": e.id,
-                    "timestamp": e.timestamp.isoformat() if e.timestamp else "",
-                    "source_ip": e.source_ip,
-                    "service": e.service,
-                    "event_type": e.event_type,
-                    "username": e.username or "",
-                    "request_path": e.request_path or "",
-                    "result": e.result or "",
-                    "severity": e.severity,
-                    "threat_score": e.threat_score,
-                    "fingerprint": e.fingerprint or "",
-                    "country": e.country or "",
-                    "classification": e.classification or "",
-                    "mitre_techniques": e.mitre_techniques or "",
-                    "confidence": e.confidence or "",
-                }
-            )
+    output = io.StringIO(newline="")
+    writer = csv.DictWriter(output, fieldnames=fields)
+    writer.writeheader()
+    for e in events:
+        writer.writerow(
+            {
+                "id": e.id,
+                "timestamp": e.timestamp.isoformat() if e.timestamp else "",
+                "source_ip": e.source_ip,
+                "service": e.service,
+                "event_type": e.event_type,
+                "username": e.username or "",
+                "request_path": e.request_path or "",
+                "result": e.result or "",
+                "severity": e.severity,
+                "threat_score": e.threat_score,
+                "fingerprint": e.fingerprint or "",
+                "country": e.country or "",
+                "classification": e.classification or "",
+                "mitre_techniques": e.mitre_techniques or "",
+                "confidence": e.confidence or "",
+            }
+        )
+    await asyncio.to_thread(filepath.write_text, output.getvalue(), encoding="utf-8")
 
     background_tasks.add_task(cleanup_file, filepath)
     return FileResponse(filepath, media_type="text/csv", filename=filename)
@@ -100,8 +104,8 @@ async def export_incidents_csv(
     end_time: datetime | None = None,
     status: str | None = None,
     risk_level: str | None = None,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = DB_DEPENDENCY,
+    current_user: User = ACTIVE_USER_DEPENDENCY,
 ):
     query = select(Incident).order_by(Incident.first_seen)
 
@@ -138,29 +142,30 @@ async def export_incidents_csv(
         "tags",
     ]
 
-    with open(filepath, "w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=fields)
-        writer.writeheader()
-        for i in incidents:
-            writer.writerow(
-                {
-                    "incident_id": i.incident_id,
-                    "title": i.title or "",
-                    "risk_level": i.risk_level,
-                    "threat_score": i.threat_score,
-                    "classification": i.classification,
-                    "status": i.status,
-                    "source_ip": i.source_ip,
-                    "target_service": i.target_service or "",
-                    "first_seen": i.first_seen.isoformat() if i.first_seen else "",
-                    "last_seen": i.last_seen.isoformat() if i.last_seen else "",
-                    "duration_seconds": i.duration_seconds,
-                    "event_count": i.event_count,
-                    "alert_count": i.alert_count,
-                    "mitre_techniques": i.mitre_techniques or "",
-                    "tags": i.tags or "",
-                }
-            )
+    output = io.StringIO(newline="")
+    writer = csv.DictWriter(output, fieldnames=fields)
+    writer.writeheader()
+    for i in incidents:
+        writer.writerow(
+            {
+                "incident_id": i.incident_id,
+                "title": i.title or "",
+                "risk_level": i.risk_level,
+                "threat_score": i.threat_score,
+                "classification": i.classification,
+                "status": i.status,
+                "source_ip": i.source_ip,
+                "target_service": i.target_service or "",
+                "first_seen": i.first_seen.isoformat() if i.first_seen else "",
+                "last_seen": i.last_seen.isoformat() if i.last_seen else "",
+                "duration_seconds": i.duration_seconds,
+                "event_count": i.event_count,
+                "alert_count": i.alert_count,
+                "mitre_techniques": i.mitre_techniques or "",
+                "tags": i.tags or "",
+            }
+        )
+    await asyncio.to_thread(filepath.write_text, output.getvalue(), encoding="utf-8")
 
     background_tasks.add_task(cleanup_file, filepath)
     return FileResponse(filepath, media_type="text/csv", filename=filename)
@@ -170,8 +175,8 @@ async def export_incidents_csv(
 async def export_events_json(
     background_tasks: BackgroundTasks,
     limit: int = Query(1000, ge=1, le=10000),
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = DB_DEPENDENCY,
+    current_user: User = ACTIVE_USER_DEPENDENCY,
 ):
     result = await db.execute(
         select(Event).order_by(desc(Event.timestamp)).limit(limit)
@@ -205,15 +210,16 @@ async def export_events_json(
             }
         )
 
-    with open(filepath, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2)
+    await asyncio.to_thread(
+        filepath.write_text, json.dumps(data, indent=2), encoding="utf-8"
+    )
 
     background_tasks.add_task(cleanup_file, filepath)
     return FileResponse(filepath, media_type="application/json", filename=filename)
 
 
 @router.get("/list")
-async def list_reports(current_user: User = Depends(get_current_active_user)):
+async def list_reports(current_user: User = ACTIVE_USER_DEPENDENCY):
     files = []
     for f in REPORT_DIR.glob("*"):
         if f.is_file():
@@ -223,7 +229,7 @@ async def list_reports(current_user: User = Depends(get_current_active_user)):
                     "filename": f.name,
                     "size": stat.st_size,
                     "created": datetime.fromtimestamp(
-                        stat.st_ctime, tz=timezone.utc
+                        stat.st_ctime, tz=UTC
                     ).isoformat(),
                 }
             )
@@ -235,8 +241,5 @@ def cleanup_file(filepath: Path):
     try:
         if filepath.exists():
             filepath.unlink()
-    except Exception:  # noqa: BLE001, S110
-        pass
-
-
-from sqlalchemy import desc
+    except OSError as exc:
+        logger.warning("report_cleanup_failed", path=str(filepath), error=str(exc))

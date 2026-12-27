@@ -11,10 +11,7 @@ Provides reliable cross-process agent lifecycle management using:
 import asyncio
 import os
 import signal
-import sys
 import time
-from pathlib import Path
-from typing import Optional
 
 import psutil
 import structlog
@@ -54,14 +51,14 @@ class AgentProcessManager:
             logger.info("agent_pid_removed")
 
     @staticmethod
-    def read_pid() -> Optional[int]:
+    def read_pid() -> int | None:
         """Read PID from file, return None if not found or invalid."""
         if not PID_FILE.exists():
             return None
         try:
             pid_str = PID_FILE.read_text().strip()
             return int(pid_str)
-        except (ValueError, IOError) as e:
+        except (OSError, ValueError) as e:
             logger.warning("agent_pid_read_failed", error=str(e))
             return None
 
@@ -71,7 +68,9 @@ class AgentProcessManager:
         try:
             process = psutil.Process(pid)
             # Check if it's still alive and not a zombie
-            return process.is_running() and process.status() != psutil.STATUS_ZOMBIE
+            return bool(
+                process.is_running() and process.status() != psutil.STATUS_ZOMBIE
+            )
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             return False
 
@@ -81,13 +80,13 @@ class AgentProcessManager:
         HEARTBEAT_FILE.write_text(str(time.time()))
 
     @staticmethod
-    def read_heartbeat() -> Optional[float]:
+    def read_heartbeat() -> float | None:
         """Read heartbeat timestamp, return None if not found."""
         if not HEARTBEAT_FILE.exists():
             return None
         try:
             return float(HEARTBEAT_FILE.read_text().strip())
-        except (ValueError, IOError):
+        except (OSError, ValueError):
             return None
 
     @staticmethod
@@ -122,7 +121,7 @@ class AgentProcessManager:
     def check_port_listening(port: int) -> bool:
         """Check if a port is actually bound/listening on localhost."""
         try:
-            for conn in psutil.net_connections(kind='inet'):
+            for conn in psutil.net_connections(kind="inet"):
                 if conn.laddr.port == port and conn.status == psutil.CONN_LISTEN:
                     # Check if it's bound to localhost or 0.0.0.0
                     return True
@@ -130,9 +129,10 @@ class AgentProcessManager:
         except (psutil.AccessDenied, psutil.Error):
             # Fallback: try to bind the port
             import socket
+
             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             try:
-                sock.bind(('127.0.0.1', port))
+                sock.bind(("127.0.0.1", port))
                 sock.close()
                 return False  # Port was free, so nothing is listening
             except OSError:
@@ -140,8 +140,8 @@ class AgentProcessManager:
             finally:
                 try:
                     sock.close()
-                except Exception:
-                    pass
+                except OSError as exc:
+                    logger.debug("status_probe_socket_close_failed", error=str(exc))
 
     @staticmethod
     def enforce_single_instance() -> bool:
@@ -179,10 +179,10 @@ class AgentProcessManager:
 
         # Check actual port bindings
         ports = {
-            'SSH': settings.SSH_PORT,
-            'FTP': settings.FTP_PORT,
-            'TELNET': settings.TELNET_PORT,
-            'DB': settings.DB_PORT,
+            "SSH": settings.SSH_PORT,
+            "FTP": settings.FTP_PORT,
+            "TELNET": settings.TELNET_PORT,
+            "DB": settings.DB_PORT,
         }
 
         port_status = {
@@ -191,11 +191,13 @@ class AgentProcessManager:
         }
 
         return {
-            'agent_running': process_running,
-            'agent_pid': pid,
-            'heartbeat_fresh': heartbeat_fresh,
-            'services': port_status,
-            'all_services_running': all(port_status.values()) if process_running else False,
+            "agent_running": process_running,
+            "agent_pid": pid,
+            "heartbeat_fresh": heartbeat_fresh,
+            "services": port_status,
+            "all_services_running": all(port_status.values())
+            if process_running
+            else False,
         }
 
 
@@ -210,9 +212,9 @@ class GracefulShutdown:
     def setup(self):
         """Setup signal handlers for graceful shutdown."""
         # Windows supports SIGINT and SIGTERM
-        if hasattr(signal, 'SIGINT'):
+        if hasattr(signal, "SIGINT"):
             self._original_sigint = signal.signal(signal.SIGINT, self._signal_handler)
-        if hasattr(signal, 'SIGTERM'):
+        if hasattr(signal, "SIGTERM"):
             self._original_sigterm = signal.signal(signal.SIGTERM, self._signal_handler)
 
         logger.info("graceful_shutdown_configured")

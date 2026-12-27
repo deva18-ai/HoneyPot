@@ -1,9 +1,12 @@
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.api.deps import get_current_active_user, require_admin
-from backend.db.session import get_db
+from backend.api.deps import (
+    ACTIVE_USER_DEPENDENCY,
+    ADMIN_USER_DEPENDENCY,
+    DB_DEPENDENCY,
+)
 from backend.models import IPStats, User
 from backend.schemas import IPStatsResponse, PaginatedResponse
 
@@ -17,8 +20,8 @@ async def list_ip_stats(
     min_score: int | None = None,
     is_blocked: bool | None = None,
     country: str | None = None,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = DB_DEPENDENCY,
+    current_user: User = ACTIVE_USER_DEPENDENCY,
 ):
     query = select(IPStats)
 
@@ -32,7 +35,7 @@ async def list_ip_stats(
     query = query.order_by(desc(IPStats.threat_score), desc(IPStats.last_seen))
 
     count_query = select(func.count()).select_from(query.subquery())
-    total = (await db.execute(count_query)).scalar()
+    total = (await db.execute(count_query)).scalar_one()
 
     query = query.offset((page - 1) * page_size).limit(page_size)
     result = await db.execute(query)
@@ -50,8 +53,8 @@ async def list_ip_stats(
 @router.get("/{ip}", response_model=IPStatsResponse)
 async def get_ip_stats(
     ip: str,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = DB_DEPENDENCY,
+    current_user: User = ACTIVE_USER_DEPENDENCY,
 ):
     result = await db.execute(select(IPStats).where(IPStats.source_ip == ip))
     stats = result.scalar_one_or_none()
@@ -64,8 +67,8 @@ async def get_ip_stats(
 async def get_ip_events(
     ip: str,
     limit: int = Query(100, ge=1, le=500),
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = DB_DEPENDENCY,
+    current_user: User = ACTIVE_USER_DEPENDENCY,
 ):
     from backend.models import Event
 
@@ -82,8 +85,8 @@ async def get_ip_events(
 @router.post("/{ip}/block")
 async def block_ip(
     ip: str,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_admin),
+    db: AsyncSession = DB_DEPENDENCY,
+    current_user: User = ADMIN_USER_DEPENDENCY,
 ):
     if current_user.role not in ["admin", "analyst"]:
         raise HTTPException(status_code=403, detail="Not enough permissions")
@@ -101,8 +104,8 @@ async def block_ip(
 @router.post("/{ip}/unblock")
 async def unblock_ip(
     ip: str,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_admin),
+    db: AsyncSession = DB_DEPENDENCY,
+    current_user: User = ADMIN_USER_DEPENDENCY,
 ):
     if current_user.role not in ["admin", "analyst"]:
         raise HTTPException(status_code=403, detail="Not enough permissions")
@@ -115,6 +118,3 @@ async def unblock_ip(
     stats.is_blocked = False
     await db.commit()
     return {"message": f"IP {ip} unblocked"}
-
-
-from backend.models import User

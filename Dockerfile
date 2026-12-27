@@ -24,4 +24,6 @@ USER app
 # 127.0.0.1. Do not publish the honeypot ports on an untrusted interface.
 EXPOSE 8000 2222 2121 2323 9090 8081
 
+# The container listens inside its private namespace. Keep every host-side
+# Compose port mapping bound to 127.0.0.1; do not publish this service publicly.
 CMD ["python", "-m", "uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8000"]

@@ -1,5 +1,7 @@
-import React, { createContext, useContext, useEffect, useRef, useState, ReactNode } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState, ReactNode } from 'react';
 import type { WebSocketMessage, Event, Alert } from '../types';
+import { api } from '../services/api';
+import { useAuth } from './AuthContext';
 
 interface WebSocketContextType {
   connect: (channel: 'event' | 'alert') => void;
@@ -16,6 +18,7 @@ const WebSocketContext = createContext<WebSocketContextType | undefined>(undefin
 const WS_BASE_URL = `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.hostname}:8080`;
 
 export function WebSocketProvider({ children }: { children: ReactNode }) {
+  const { isAuthenticated } = useAuth();
   const [lastEvent, setLastEvent] = useState<Event | null>(null);
   const [lastAlert, setLastAlert] = useState<Alert | null>(null);
   const [connectionStatus, setConnectionStatus] = useState<'connected' | 'disconnected' | 'connecting'>('disconnected');
@@ -26,9 +29,11 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
   const alertWsRef = useRef<WebSocket | null>(null);
   const reconnectTimeoutRef = useRef<ReturnType<typeof setTimeout>>();
 
-  const connect = (channel: 'event' | 'alert') => {
+  const connectRef = useRef<(channel: 'event' | 'alert') => void>(() => undefined);
+
+  const connect = useCallback((channel: 'event' | 'alert') => {
     const wsRef = channel === 'event' ? eventWsRef : alertWsRef;
-    const token = localStorage.getItem('access_token');
+    const token = api.getAccessToken();
     const url = `${WS_BASE_URL}/ws/${channel}s`;
     
     if (wsRef.current?.readyState === WebSocket.OPEN) {
@@ -67,16 +72,18 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
       console.log(`${channel} WebSocket disconnected`);
       
       reconnectTimeoutRef.current = setTimeout(() => {
-        connect(channel);
+        connectRef.current(channel);
       }, 5000);
     };
     
     ws.onerror = (error) => {
       console.error(`${channel} WebSocket error:`, error);
     };
-  };
+  }, []);
 
-  const disconnect = (channel: 'event' | 'alert') => {
+  connectRef.current = connect;
+
+  const disconnect = useCallback((channel: 'event' | 'alert') => {
     const wsRef = channel === 'event' ? eventWsRef : alertWsRef;
     
     if (wsRef.current) {
@@ -87,7 +94,22 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
     if (reconnectTimeoutRef.current) {
       clearTimeout(reconnectTimeoutRef.current);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      disconnect('event');
+      disconnect('alert');
+      return;
+    }
+
+    connect('event');
+    connect('alert');
+    return () => {
+      disconnect('event');
+      disconnect('alert');
+    };
+  }, [isAuthenticated, connect, disconnect]);
 
   useEffect(() => {
     return () => {

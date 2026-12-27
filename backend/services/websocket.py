@@ -1,11 +1,15 @@
 import asyncio
 
-from fastapi import WebSocket, WebSocketException, status
+import structlog
+from fastapi import WebSocket, WebSocketDisconnect, WebSocketException, status
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 
 from backend.core.security import decode_token
 from backend.db.session import async_session_maker
 from backend.models import User
+
+logger = structlog.get_logger()
 
 
 class ConnectionManager:
@@ -55,8 +59,8 @@ class ConnectionManager:
                 user = result.scalar_one_or_none()
                 if user and user.is_active:
                     return user
-        except Exception:  # noqa: BLE001, S110
-            pass
+        except (SQLAlchemyError, TypeError, ValueError) as exc:
+            logger.warning("websocket_token_validation_failed", error=str(exc))
         return None
 
     async def disconnect(self, websocket: WebSocket, channel: str = "event"):
@@ -67,8 +71,8 @@ class ConnectionManager:
     async def send_personal_message(self, message: dict, websocket: WebSocket):
         try:
             await websocket.send_json(message)
-        except Exception:  # noqa: BLE001, S110
-            pass
+        except (WebSocketDisconnect, OSError, RuntimeError) as exc:
+            logger.debug("websocket_personal_send_failed", error=str(exc))
 
     async def broadcast(self, channel: str, message: dict):
         if channel not in self.active_connections:
@@ -81,7 +85,8 @@ class ConnectionManager:
         for connection in connections:
             try:
                 await connection.send_json(message)
-            except Exception:  # noqa: BLE001
+            except (WebSocketDisconnect, OSError, RuntimeError) as exc:
+                logger.debug("websocket_broadcast_send_failed", error=str(exc))
                 dead_connections.add(connection)
 
         if dead_connections:

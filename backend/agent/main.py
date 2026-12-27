@@ -44,7 +44,9 @@ SERVICE_PORTS = {
 
 def _request(command: str, service: str | None = None, timeout: float = 1.5):
     request = {"command": command, "service": service}
-    with socket.create_connection((CONTROL_HOST, CONTROL_PORT), timeout=timeout) as conn:
+    with socket.create_connection(
+        (CONTROL_HOST, CONTROL_PORT), timeout=timeout
+    ) as conn:
         conn.sendall(json.dumps(request).encode() + b"\n")
         conn.settimeout(timeout)
         data = b""
@@ -95,7 +97,7 @@ async def _handle_control(reader, writer, manager, shutdown):
         await writer.drain()
         if stop_after_reply:
             shutdown.set()
-    except (ValueError, json.JSONDecodeError, asyncio.TimeoutError):
+    except (TimeoutError, ValueError, json.JSONDecodeError):
         writer.write(b'{"ok":false,"error":"Invalid request"}\n')
         await writer.drain()
     finally:
@@ -107,10 +109,12 @@ def _write_pid():
     """Write current process PID to file."""
     PID_FILE.write_text(str(os.getpid()))
 
+
 def _remove_pid():
     """Remove PID file on shutdown."""
     if PID_FILE.exists():
         PID_FILE.unlink()
+
 
 def _read_pid():
     """Read PID from file."""
@@ -118,8 +122,9 @@ def _read_pid():
         return None
     try:
         return int(PID_FILE.read_text().strip())
-    except (ValueError, IOError):
+    except (OSError, ValueError):
         return None
+
 
 def _is_process_running(pid):
     """Check if process with PID exists."""
@@ -129,6 +134,7 @@ def _is_process_running(pid):
     except (psutil.NoSuchProcess, psutil.AccessDenied):
         return False
 
+
 def _cleanup_stale_pid():
     """Remove stale PID file if process isn't running."""
     pid = _read_pid()
@@ -137,9 +143,13 @@ def _cleanup_stale_pid():
         return True
     return False
 
+
 async def _run_agent():
     """Run the agent daemon with honeypot services and control socket."""
-    from backend.services.honeypot_manager import get_honeypot_manager, start_all_honeypots
+    from backend.services.honeypot_manager import (
+        get_honeypot_manager,
+        start_all_honeypots,
+    )
 
     # Write PID file
     _write_pid()
@@ -147,42 +157,44 @@ async def _run_agent():
 
     # Setup signal handlers for graceful shutdown
     shutdown = asyncio.Event()
-    
+
     def signal_handler(signum, frame):
         logger.info("agent_shutdown_signal", signal=signum)
         shutdown.set()
-    
+
     signal.signal(signal.SIGINT, signal_handler)
     signal.signal(signal.SIGTERM, signal_handler)
 
     manager = get_honeypot_manager()
-    
+
     try:
         # Start honeypot services
         await start_all_honeypots()
-        
+
         # Start control socket server
         server = await asyncio.start_server(
             lambda r, w: _handle_control(r, w, manager, shutdown),
             CONTROL_HOST,
             CONTROL_PORT,
         )
-        logger.info("agent_ready", host=CONTROL_HOST, port=CONTROL_PORT, pid=os.getpid())
+        logger.info(
+            "agent_ready", host=CONTROL_HOST, port=CONTROL_PORT, pid=os.getpid()
+        )
         print(f"[+] Agent daemon started (PID: {os.getpid()})")
         print(f"   Control socket: {CONTROL_HOST}:{CONTROL_PORT}")
         print("   Press Ctrl+C to stop, or use 'python -m backend.agent.main stop'")
-        
+
         async with server:
             await shutdown.wait()
-            
-    except Exception as e:
-        logger.error("agent_daemon_error", error=str(e), exc_info=True)
+
+    except (OSError, RuntimeError, ValueError) as e:
+        logger.exception("agent_daemon_error", error=str(e))
     finally:
         logger.info("agent_daemon_stopping")
         try:
             await manager.stop_all()
-        except Exception:
-            pass
+        except (OSError, RuntimeError, TimeoutError) as exc:
+            logger.warning("agent_service_cleanup_failed", error=str(exc))
         _remove_pid()
         logger.info("agent_daemon_stopped")
 
@@ -190,7 +202,7 @@ async def _run_agent():
 def _check_port_listening(port):
     """Check if a port is actually listening."""
     try:
-        for conn in psutil.net_connections(kind='inet'):
+        for conn in psutil.net_connections(kind="inet"):
             if conn.laddr.port == port and conn.status == psutil.CONN_LISTEN:
                 return True
         return False
@@ -198,7 +210,7 @@ def _check_port_listening(port):
         # Fallback: try to bind
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         try:
-            sock.bind(('127.0.0.1', port))
+            sock.bind(("127.0.0.1", port))
             sock.close()
             return False
         except OSError:
@@ -206,13 +218,14 @@ def _check_port_listening(port):
         finally:
             try:
                 sock.close()
-            except Exception:
-                pass
+            except OSError as exc:
+                logger.debug("status_probe_socket_close_failed", error=str(exc))
+
 
 def _print_status(services, daemon_status="unknown"):
     """Print comprehensive agent and service status."""
     print("\n=== HoneyTrap Agent Status ===")
-    
+
     # Agent daemon status
     pid = _read_pid()
     if daemon_status == "running":
@@ -221,39 +234,41 @@ def _print_status(services, daemon_status="unknown"):
         print("Agent Daemon:  [STOPPED]")
     elif pid:
         if _is_process_running(pid):
-            print(f"Agent Daemon:  [UNREACHABLE] (PID: {pid} exists but not responding)")
+            print(
+                f"Agent Daemon:  [UNREACHABLE] (PID: {pid} exists but not responding)"
+            )
         else:
             print(f"Agent Daemon:  [STOPPED] (stale PID: {pid})")
             _cleanup_stale_pid()
     else:
         print("Agent Daemon:  [STOPPED]")
-    
+
     print("\n--- Honeypot Services ---")
-    
+
     # Check actual port bindings
     all_stopped = True
     for name, port in SERVICE_PORTS.items():
         item = services.get(name, {})
         running = bool(item.get("running"))
-        
+
         # Verify with actual port check
         port_listening = _check_port_listening(port)
-        
+
         if port_listening:
             all_stopped = False
             status_str = "[RUNNING]"
         else:
             status_str = "[STOPPED]"
-        
+
         # Show discrepancy if reported status doesn't match reality
         if running != port_listening:
             if running and not port_listening:
                 status_str += " (port not bound!)"
             elif not running and port_listening:
                 status_str += " (unexpected binding)"
-        
+
         print(f"  {name:8} {status_str:20} (port {port})")
-    
+
     # Overall status
     print()
     if daemon_status == "running" and not all_stopped:
@@ -269,7 +284,7 @@ def _start_process():
     """Start the agent daemon process if not already running."""
     # Check if already running
     _cleanup_stale_pid()
-    
+
     pid = _read_pid()
     if pid and _is_process_running(pid):
         try:
@@ -280,15 +295,15 @@ def _start_process():
             print(f"\n[!] Agent daemon (PID: {pid}) exists but not responding.")
             print("   It may be starting up or unresponsive.")
             return {"services": {}}
-    
+
     # Start new daemon process
     print("\n[*] Starting HoneyTrap agent daemon...")
     script = [sys.executable, "-m", "backend.agent.main", "_run"]
-    
+
     # Use CREATE_NEW_PROCESS_GROUP for Windows to allow daemon to continue
     # even if parent terminal is closed
     flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-    
+
     try:
         # The daemon outlives this controller process. A PIPE would be closed
         # when the controller exits and later logger writes could fail with a
@@ -303,7 +318,7 @@ def _start_process():
                 close_fds=False,
                 creationflags=flags,
             )
-        
+
         # Give it time to start and wait for control socket
         for attempt in range(40):
             time.sleep(0.25)
@@ -315,20 +330,24 @@ def _start_process():
                 # Check if process is still alive
                 if process.poll() is not None:
                     # Process died
-                    print(f"\n[ERROR] Agent daemon failed to start!")
+                    print("\n[ERROR] Agent daemon failed to start!")
                     if LOG_FILE.exists():
                         print("   Recent daemon log:")
-                        print("\n".join(LOG_FILE.read_text(errors="replace").splitlines()[-20:]))
+                        print(
+                            "\n".join(
+                                LOG_FILE.read_text(errors="replace").splitlines()[-20:]
+                            )
+                        )
                     return {"services": {}}
                 continue
-        
+
         # Timeout waiting for control socket
         print("\n[!] Agent daemon started but control socket not responding.")
         print(f"   Process PID: {process.pid}")
         print("   Check logs for errors or wait a few seconds and try status command.")
         return {"services": {}}
-        
-    except Exception as e:
+
+    except (OSError, RuntimeError, ValueError) as e:
         print(f"\n[ERROR] Failed to start agent daemon: {e}")
         return {"services": {}}
 
@@ -337,12 +356,19 @@ def main():
     """Main entry point for agent control."""
     parser = argparse.ArgumentParser(
         description="Manage HoneyTrap honeypot services",
-        epilog="Example: python -m backend.agent.main start"
+        epilog="Example: python -m backend.agent.main start",
     )
-    parser.add_argument("command", choices=["start", "stop", "restart", "status", "_run"],
-                        help="Command to execute")
-    parser.add_argument("service", nargs="?", choices=list(SERVICE_PORTS),
-                        help="Specific service to control (optional)")
+    parser.add_argument(
+        "command",
+        choices=["start", "stop", "restart", "status", "_run"],
+        help="Command to execute",
+    )
+    parser.add_argument(
+        "service",
+        nargs="?",
+        choices=list(SERVICE_PORTS),
+        help="Specific service to control (optional)",
+    )
     args = parser.parse_args()
 
     if args.command == "_run":
@@ -351,7 +377,7 @@ def main():
         return
 
     daemon_status = "unknown"
-    
+
     if args.command == "start":
         result = _start_process()
         daemon_status = "running" if result.get("ok", True) else "unknown"
@@ -375,13 +401,15 @@ def main():
         except OSError:
             result = None
             daemon_status = "stopped"
-        
+
         if result is None:
             if args.command == "stop":
                 # Try to force stop if daemon not responding
                 pid = _read_pid()
                 if pid and _is_process_running(pid):
-                    print(f"\n[!] Daemon not responding. Force stopping process {pid}...")
+                    print(
+                        f"\n[!] Daemon not responding. Force stopping process {pid}..."
+                    )
                     try:
                         process = psutil.Process(pid)
                         process.terminate()
@@ -390,14 +418,14 @@ def main():
                     except psutil.TimeoutExpired:
                         process.kill()
                         print("[!] Process force-killed.")
-                    except Exception as e:
+                    except (psutil.Error, OSError) as e:
                         print(f"[ERROR] Failed to stop process: {e}")
                 _remove_pid()
                 result = {"services": {}}
             else:
                 print("\n[!] Daemon not responding. Cannot restart.")
                 result = {"services": {}}
-    
+
     _print_status(result.get("services", {}), daemon_status)
 
 

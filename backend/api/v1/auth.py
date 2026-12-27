@@ -1,10 +1,10 @@
 import re
 import secrets
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
-from fastapi.security import OAuth2PasswordRequestForm
 from fastapi.responses import JSONResponse
+from fastapi.security import OAuth2PasswordRequestForm
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 from sqlalchemy import func, or_, select
@@ -12,9 +12,10 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.api.deps import (
+    ACTIVE_USER_DEPENDENCY,
+    DB_DEPENDENCY,
     consume_refresh_token,
     create_refresh_token_record,
-    get_current_active_user,
     revoke_refresh_token,
 )
 from backend.core.config import get_settings
@@ -24,7 +25,6 @@ from backend.core.security import (
     hash_password,
     verify_password,
 )
-from backend.db.session import get_db
 from backend.models import User
 from backend.schemas import (
     PasswordChange,
@@ -33,6 +33,8 @@ from backend.schemas import (
     Token,
     UserResponse,
 )
+
+OAUTH_FORM_DEPENDENCY = Depends()
 
 settings = get_settings()
 router = APIRouter(prefix="/auth", tags=["authentication"])
@@ -79,8 +81,10 @@ def _clear_auth_cookies(response: Response) -> None:
 
 def _validate_csrf(request: Request, csrf_header: str | None) -> None:
     csrf_cookie = request.cookies.get(CSRF_COOKIE)
-    if not csrf_cookie or not csrf_header or not secrets.compare_digest(
-        csrf_cookie, csrf_header
+    if (
+        not csrf_cookie
+        or not csrf_header
+        or not secrets.compare_digest(csrf_cookie, csrf_header)
     ):
         raise HTTPException(status_code=403, detail="CSRF validation failed")
 
@@ -100,7 +104,9 @@ def _new_username(email: str) -> str:
 async def _ensure_unique_username(db: AsyncSession, candidate: str) -> str:
     username = candidate
     suffix = 1
-    while await db.scalar(select(User.id).where(func.lower(User.username) == username.lower())):
+    while await db.scalar(
+        select(User.id).where(func.lower(User.username) == username.lower())
+    ):
         suffix += 1
         username = f"{candidate[:88]}-{suffix}"
     return username
@@ -117,11 +123,16 @@ async def _create_user(
 ) -> User:
     existing = await db.scalar(
         select(User.id).where(
-            or_(func.lower(User.email) == email.lower(), func.lower(User.username) == username.lower())
+            or_(
+                func.lower(User.email) == email.lower(),
+                func.lower(User.username) == username.lower(),
+            )
         )
     )
     if existing:
-        raise HTTPException(status_code=409, detail="Email or username is already registered")
+        raise HTTPException(
+            status_code=409, detail="Email or username is already registered"
+        )
 
     user = User(
         username=username,
@@ -148,14 +159,16 @@ async def _create_user(
 async def login(
     request: Request,
     response: Response,
-    form_data: OAuth2PasswordRequestForm = Depends(),
-    db: AsyncSession = Depends(get_db),
+    form_data: OAuth2PasswordRequestForm = OAUTH_FORM_DEPENDENCY,
+    db: AsyncSession = DB_DEPENDENCY,
 ):
     identifier = form_data.username.strip()
     result = await db.execute(
         select(User).where(
-            or_(func.lower(User.username) == identifier.lower(),
-                func.lower(User.email) == identifier.lower())
+            or_(
+                func.lower(User.username) == identifier.lower(),
+                func.lower(User.email) == identifier.lower(),
+            )
         )
     )
     user = result.scalar_one_or_none()
@@ -166,9 +179,11 @@ async def login(
             headers={"WWW-Authenticate": "Bearer"},
         )
     if not user.is_active:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is disabled")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Account is disabled"
+        )
 
-    user.last_login = datetime.now(timezone.utc)
+    user.last_login = datetime.now(UTC)
     access_token = _token_for(user)
     prior_refresh = request.cookies.get(REFRESH_COOKIE)
     if prior_refresh:
@@ -179,12 +194,14 @@ async def login(
     return Token(access_token=access_token)
 
 
-@router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED
+)
 @limiter.limit("3/hour")
 async def register(
     request: Request,
     user_data: PublicUserCreate,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = DB_DEPENDENCY,
 ):
     email = str(user_data.email).lower()
     username = await _ensure_unique_username(db, _new_username(email))
@@ -203,7 +220,7 @@ async def refresh(
     request: Request,
     response: Response,
     csrf_token: str | None = Header(None, alias="X-CSRF-Token"),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = DB_DEPENDENCY,
 ):
     _validate_csrf(request, csrf_token)
     refresh_token = request.cookies.get(REFRESH_COOKIE)
@@ -213,7 +230,9 @@ async def refresh(
         return expired
     user = await consume_refresh_token(refresh_token, db)
     if user is None:
-        expired = JSONResponse({"detail": "Invalid or expired refresh token"}, status_code=401)
+        expired = JSONResponse(
+            {"detail": "Invalid or expired refresh token"}, status_code=401
+        )
         _clear_auth_cookies(expired)
         return expired
 
@@ -230,8 +249,8 @@ async def logout(
     request: Request,
     response: Response,
     csrf_token: str | None = Header(None, alias="X-CSRF-Token"),
-    current_user: User = Depends(get_current_active_user),
-    db: AsyncSession = Depends(get_db),
+    current_user: User = ACTIVE_USER_DEPENDENCY,
+    db: AsyncSession = DB_DEPENDENCY,
 ):
     _validate_csrf(request, csrf_token)
     refresh_token = request.cookies.get(REFRESH_COOKIE)
@@ -243,19 +262,21 @@ async def logout(
 
 
 @router.get("/me", response_model=UserResponse)
-async def read_current_user(current_user: User = Depends(get_current_active_user)):
+async def read_current_user(current_user: User = ACTIVE_USER_DEPENDENCY):
     return current_user
 
 
 @router.patch("/me", response_model=UserResponse)
 async def update_current_user(
     user_data: ProfileUpdate,
-    current_user: User = Depends(get_current_active_user),
-    db: AsyncSession = Depends(get_db),
+    current_user: User = ACTIVE_USER_DEPENDENCY,
+    db: AsyncSession = DB_DEPENDENCY,
 ):
     email = str(user_data.email).lower()
     duplicate = await db.scalar(
-        select(User.id).where(func.lower(User.email) == email, User.id != current_user.id)
+        select(User.id).where(
+            func.lower(User.email) == email, User.id != current_user.id
+        )
     )
     if duplicate:
         raise HTTPException(status_code=409, detail="Email is already in use")
@@ -276,8 +297,8 @@ async def change_password(
     request: Request,
     response: Response,
     password_data: PasswordChange,
-    current_user: User = Depends(get_current_active_user),
-    db: AsyncSession = Depends(get_db),
+    current_user: User = ACTIVE_USER_DEPENDENCY,
+    db: AsyncSession = DB_DEPENDENCY,
 ):
     if not verify_password(password_data.current_password, current_user.password_hash):
         raise HTTPException(status_code=400, detail="Current password is incorrect")

@@ -1,13 +1,13 @@
 import asyncio
 import uuid
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 
 import structlog
 from fastapi import FastAPI, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy import func, select
 from prometheus_client import (
     CONTENT_TYPE_LATEST,
     Counter,
@@ -18,6 +18,8 @@ from prometheus_client import (
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
+from sqlalchemy import func, select
+from sqlalchemy.exc import SQLAlchemyError
 
 from backend.api.v1 import api_router
 from backend.core.config import get_settings
@@ -66,48 +68,73 @@ async def _poll_agent_events(stop: asyncio.Event):
     while not stop.is_set():
         try:
             async with async_session_maker() as db:
-                events = (await db.execute(
-                    select(Event).where(Event.id > last_event_id).order_by(Event.id)
-                )).scalars().all()
+                events = (
+                    (
+                        await db.execute(
+                            select(Event)
+                            .where(Event.id > last_event_id)
+                            .order_by(Event.id)
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
                 for event in events:
-                    await manager.broadcast("event", {
-                        "type": "event",
-                        "data": {
-                            "id": event.id,
-                            "timestamp": event.timestamp.isoformat(),
-                            "source_ip": event.source_ip,
-                            "service": event.service,
-                            "event_type": event.event_type,
-                            "severity": event.severity,
-                            "threat_score": event.threat_score,
-                            "classification": event.classification,
-                            "mitre_techniques": event.mitre_techniques,
+                    await manager.broadcast(
+                        "event",
+                        {
+                            "type": "event",
+                            "data": {
+                                "id": event.id,
+                                "timestamp": event.timestamp.isoformat(),
+                                "source_ip": event.source_ip,
+                                "service": event.service,
+                                "event_type": event.event_type,
+                                "severity": event.severity,
+                                "threat_score": event.threat_score,
+                                "classification": event.classification,
+                                "mitre_techniques": event.mitre_techniques,
+                            },
                         },
-                    })
+                    )
                     last_event_id = event.id
 
-                alerts = (await db.execute(
-                    select(Alert).where(Alert.id > last_alert_id).order_by(Alert.id)
-                )).scalars().all()
+                alerts = (
+                    (
+                        await db.execute(
+                            select(Alert)
+                            .where(Alert.id > last_alert_id)
+                            .order_by(Alert.id)
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
                 for alert in alerts:
-                    await manager.broadcast("alert", {
-                        "type": "alert",
-                        "data": {
-                            "id": alert.id,
-                            "event_id": alert.event_id,
-                            "alert_type": alert.alert_type,
-                            "message": alert.message,
-                            "created_at": alert.created_at.isoformat(),
-                            "acknowledged": alert.acknowledged,
+                    await manager.broadcast(
+                        "alert",
+                        {
+                            "type": "alert",
+                            "data": {
+                                "id": alert.id,
+                                "event_id": alert.event_id,
+                                "alert_type": alert.alert_type,
+                                "message": alert.message,
+                                "created_at": (
+                                    alert.created_at or datetime.now(UTC)
+                                ).isoformat(),
+                                "acknowledged": alert.acknowledged,
+                            },
                         },
-                    })
+                    )
                     last_alert_id = alert.id
-        except Exception as exc:  # noqa: BLE001
+        except SQLAlchemyError as exc:
             logger.warning("agent_event_poll_failed", error=str(exc))
         try:
             await asyncio.wait_for(stop.wait(), timeout=0.5)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             pass
+
 
 def get_correlation_id(request: Request) -> str:
     return request.headers.get("X-Correlation-ID") or str(uuid.uuid4())
@@ -139,11 +166,19 @@ app = FastAPI(
 )
 
 app.state.limiter = limiter
-app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
+
+async def _handle_rate_limit(request: Request, exc: Exception) -> Response:
+    if isinstance(exc, RateLimitExceeded):
+        return _rate_limit_exceeded_handler(request, exc)
+    return JSONResponse(status_code=500, content={"detail": "Internal server error"})
+
+
+app.add_exception_handler(RateLimitExceeded, _handle_rate_limit)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=settings.CORS_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -161,14 +196,14 @@ async def metrics():
 
 @app.middleware("http")
 async def log_requests(request: Request, call_next):
-    start_time = datetime.now(timezone.utc)
+    start_time = datetime.now(UTC)
     correlation_id = get_correlation_id(request)
 
     # Bind correlation ID to logger context
     request_logger = logger.bind(correlation_id=correlation_id)
 
     response = await call_next(request)
-    duration = (datetime.now(timezone.utc) - start_time).total_seconds()
+    duration = (datetime.now(UTC) - start_time).total_seconds()
 
     endpoint = request.url.path
     REQUEST_COUNT.labels(
@@ -192,9 +227,7 @@ async def log_requests(request: Request, call_next):
 
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
-    logger.error(
-        "unhandled_exception", path=request.url.path, error=str(exc), exc_info=True
-    )
+    logger.exception("unhandled_exception", path=request.url.path, error=str(exc))
     return JSONResponse(status_code=500, content={"detail": "Internal server error"})
 
 
@@ -202,7 +235,11 @@ async def global_exception_handler(request: Request, exc: Exception):
 async def websocket_events(websocket: WebSocket):
     protocols = websocket.scope.get("subprotocols", [])
     token = next(
-        (protocol.removeprefix("bearer.") for protocol in protocols if protocol.startswith("bearer.")),
+        (
+            protocol.removeprefix("bearer.")
+            for protocol in protocols
+            if protocol.startswith("bearer.")
+        ),
         None,
     )
     await manager.connect(
@@ -224,7 +261,11 @@ async def websocket_events(websocket: WebSocket):
 async def websocket_alerts(websocket: WebSocket):
     protocols = websocket.scope.get("subprotocols", [])
     token = next(
-        (protocol.removeprefix("bearer.") for protocol in protocols if protocol.startswith("bearer.")),
+        (
+            protocol.removeprefix("bearer.")
+            for protocol in protocols
+            if protocol.startswith("bearer.")
+        ),
         None,
     )
     await manager.connect(
@@ -252,6 +293,3 @@ def broadcast_alert(alert_data: dict):
     import asyncio
 
     asyncio.create_task(manager.broadcast("alert", alert_data))
-
-
-from datetime import datetime, timezone

@@ -1,11 +1,11 @@
 import sqlite3
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from .config import DB_PATH
 
 
 def utc_now():
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def connect():
@@ -82,7 +82,8 @@ def init_db():
         ]
         for name, value in tokens:
             db.execute(
-                "INSERT OR IGNORE INTO honeytokens(token_name,secret_value,created_at) VALUES(?,?,?)",
+                "INSERT OR IGNORE INTO honeytokens(token_name,secret_value,created_at) "
+                "VALUES(?,?,?)",
                 (name, value, utc_now()),
             )
         db.commit()

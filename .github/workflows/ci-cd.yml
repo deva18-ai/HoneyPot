@@ -29,7 +29,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          uv pip install --system ruff mypy pytest
+          uv pip install --system -e ".[dev]"
 
       - name: Run Ruff (lint)
         run: ruff check backend/
@@ -85,19 +85,19 @@ jobs:
 
       - name: Run database migrations
         run: |
-          cd backend && python -m alembic upgrade head
+          python -m alembic -c backend/alembic.ini upgrade head
         env:
           DATABASE_URL: postgresql+asyncpg://test:test@localhost:5432/honeytrap_test
           REDIS_URL: redis://localhost:6379/0
-          SECRET_KEY: test-secret-key-for-ci
+          SECRET_KEY: test-secret-key-for-ci-only-32-bytes-minimum
 
       - name: Run tests
         run: |
-          python -m pytest backend/tests/ -v --cov=backend --cov-report=xml
+          python -m pytest backend/tests/ tests/ -v --cov=backend --cov-report=xml
         env:
           DATABASE_URL: postgresql+asyncpg://test:test@localhost:5432/honeytrap_test
           REDIS_URL: redis://localhost:6379/0
-          SECRET_KEY: test-secret-key-for-ci
+          SECRET_KEY: test-secret-key-for-ci-only-32-bytes-minimum
 
       - name: Upload coverage
         uses: codecov/codecov-action@v4

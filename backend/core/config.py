@@ -1,7 +1,8 @@
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import urlsplit
 
-from pydantic import Field
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -20,6 +21,12 @@ class Settings(BaseSettings):
     DEBUG: bool = True
     HOST: str = "127.0.0.1"
     PORT: int = 8080
+    CORS_ORIGINS: list[str] = Field(
+        default_factory=lambda: [
+            "http://127.0.0.1:5173",
+            "http://localhost:5173",
+        ]
+    )
 
     # Database
     DATABASE_URL: str = "sqlite+aiosqlite:///./data/honeytrap.db"
@@ -81,6 +88,29 @@ class Settings(BaseSettings):
         super().__init__(**kwargs)
         for path in (self.DATA_DIR, self.LOG_DIR, self.REPORT_DIR):
             path.mkdir(parents=True, exist_ok=True)
+
+    @field_validator("CORS_ORIGINS")
+    @classmethod
+    def validate_local_cors_origins(cls, origins: list[str]) -> list[str]:
+        for origin in origins:
+            parsed = urlsplit(origin)
+            if (
+                parsed.scheme not in {"http", "https"}
+                or parsed.hostname not in {"127.0.0.1", "localhost", "::1"}
+                or parsed.path
+                or parsed.query
+                or parsed.fragment
+            ):
+                raise ValueError("CORS origins must be explicit localhost origins")
+        return origins
+
+    @model_validator(mode="after")
+    def require_strong_secret(self) -> "Settings":
+        if len(self.SECRET_KEY) < 32:
+            raise ValueError(
+                "SECRET_KEY must contain at least 32 characters in every environment"
+            )
+        return self
 
 
 @lru_cache

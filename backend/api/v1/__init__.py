@@ -9,8 +9,8 @@ from backend.api.v1.incidents import router as incidents_router
 from backend.api.v1.ip_stats import router as ip_stats_router
 from backend.api.v1.mitre import router as mitre_router
 from backend.api.v1.reports import router as reports_router
-from backend.api.v1.sessions import router as sessions_router
 from backend.api.v1.services import router as services_router
+from backend.api.v1.sessions import router as sessions_router
 from backend.api.v1.users import router as users_router
 
 api_router = APIRouter()

@@ -1,3 +1,5 @@
+# SAFETY: all published ports must stay bound to 127.0.0.1 for this MVP.
+# Never change host bindings to 0.0.0.0 or publish honeypot services publicly.
 services:
   # Local-only bindings are intentional. Do not publish honeypot ports to a
   # LAN or the public Internet; these services are designed to attract probes.
@@ -13,7 +15,7 @@ services:
       - "127.0.0.1:9090:9090"
       - "127.0.0.1:8081:8081"
     environment:
-      DATABASE_URL: postgresql+asyncpg://honeytrap:honeytrap@db:5432/honeytrap
+      DATABASE_URL: postgresql+asyncpg://honeytrap:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/honeytrap
       REDIS_URL: redis://redis:6379/0
       SECRET_KEY: ${SECRET_KEY:?Set a long random SECRET_KEY in .env before starting Docker}
       ENVIRONMENT: production
@@ -40,7 +42,7 @@ services:
     environment:
       POSTGRES_DB: honeytrap
       POSTGRES_USER: honeytrap
-      POSTGRES_PASSWORD: honeytrap
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     ports:
@@ -81,7 +83,7 @@ services:
       - "127.0.0.1:3000:3000"
     environment:
       GF_SECURITY_ADMIN_USER: admin
-      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in .env}
       GF_USERS_ALLOW_SIGN_UP: "false"
     volumes:
       - grafana_data:/var/lib/grafana

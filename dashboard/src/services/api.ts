@@ -75,6 +75,10 @@ class ApiService {
     return !!this.accessToken;
   }
 
+  getAccessToken(): string | null {
+    return this.accessToken;
+  }
+
   async login(username: string, password: string): Promise<Token> {
     const formData = new FormData();
     formData.append('username', username);

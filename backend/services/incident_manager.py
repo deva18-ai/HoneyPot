@@ -1,7 +1,8 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import and_, desc, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from backend.db.session import async_session_maker
@@ -61,8 +62,11 @@ class IncidentManager:
 
             return incident
 
-    async def _find_correlated_incident(self, db, event: Event) -> Incident | None:
-        window_start = event.timestamp - timedelta(
+    async def _find_correlated_incident(
+        self, db: AsyncSession, event: Event
+    ) -> Incident | None:
+        event_timestamp = event.timestamp or datetime.now(UTC)
+        window_start = event_timestamp - timedelta(
             minutes=self.correlation_window_minutes
         )
 
@@ -82,7 +86,7 @@ class IncidentManager:
 
     async def _add_event_to_incident(
         self,
-        db,
+        db: AsyncSession,
         incident: Incident,
         event: Event,
         classification: dict[str, Any],
@@ -101,16 +105,17 @@ class IncidentManager:
         )
         db.add(incident_event)
 
-        incident.event_count += 1
-        incident.last_seen = event.timestamp
-        incident.duration_seconds = int(
-            (event.timestamp - incident.first_seen).total_seconds()
-        )
+        event_timestamp = event.timestamp or datetime.now(UTC)
+        incident.event_count = (incident.event_count or 0) + 1
+        incident.last_seen = event_timestamp
+        first_seen = incident.first_seen or event_timestamp
+        incident.duration_seconds = int((event_timestamp - first_seen).total_seconds())
         incident.threat_score = max(
             incident.threat_score, classification.get("threat_score", 0)
         )
         incident.risk_level = self._merge_risk_levels(
-            incident.risk_level, classification.get("risk_level", "LOW")
+            incident.risk_level or "LOW",
+            classification.get("risk_level", "LOW") or "LOW",
         )
 
         existing_classifications = (
@@ -118,7 +123,9 @@ class IncidentManager:
             if incident.classification
             else set()
         )
-        new_classifications = set(classification.get("classification", "").split("|"))
+        new_classifications = set(
+            (classification.get("classification") or "").split("|")
+        )
         incident.classification = "|".join(
             existing_classifications | new_classifications
         )
@@ -128,11 +135,13 @@ class IncidentManager:
             if incident.mitre_techniques
             else set()
         )
-        new_mitre = set(classification.get("mitre_techniques", []))
+        new_mitre = set(classification.get("mitre_techniques") or [])
         incident.mitre_techniques = ",".join(existing_mitre | new_mitre)
 
-        incident.alert_count += len(classification.get("alerts", []))
-        incident.updated_at = datetime.now(timezone.utc)
+        incident.alert_count = (incident.alert_count or 0) + len(
+            classification.get("alerts", [])
+        )
+        incident.updated_at = datetime.now(UTC)
 
         await db.commit()
         await db.refresh(incident)
@@ -210,10 +219,10 @@ class IncidentManager:
                 return None
 
             incident.status = status
-            incident.updated_at = datetime.now(timezone.utc)
+            incident.updated_at = datetime.now(UTC)
 
             if status in ["resolved", "closed", "false_positive"]:
-                incident.closed_at = datetime.now(timezone.utc)
+                incident.closed_at = datetime.now(UTC)
                 incident.closed_by = user_id
 
             await db.commit()
@@ -233,7 +242,7 @@ class IncidentManager:
                 return None
 
             incident.assignee_id = assignee_id
-            incident.updated_at = datetime.now(timezone.utc)
+            incident.updated_at = datetime.now(UTC)
 
             if incident.status == "open":
                 incident.status = "in_progress"
@@ -265,7 +274,7 @@ class IncidentManager:
             )
             incident = result.scalar_one_or_none()
             if incident:
-                incident.updated_at = datetime.now(timezone.utc)
+                incident.updated_at = datetime.now(UTC)
 
             await db.commit()
             await db.refresh(note)
@@ -299,7 +308,7 @@ class IncidentManager:
             )
             incident = result.scalar_one_or_none()
             if incident:
-                incident.updated_at = datetime.now(timezone.utc)
+                incident.updated_at = datetime.now(UTC)
 
             await db.commit()
             await db.refresh(evidence)
@@ -349,12 +358,12 @@ class IncidentManager:
                 "total": total,
                 "page": page,
                 "page_size": page_size,
-                "total_pages": (total + page_size - 1) // page_size,
+                "total_pages": ((total or 0) + page_size - 1) // page_size,
             }
 
     async def get_incident_stats(self, hours: int = 24) -> dict[str, Any]:
         async with async_session_maker() as db:
-            start_time = datetime.now(timezone.utc) - timedelta(hours=hours)
+            start_time = datetime.now(UTC) - timedelta(hours=hours)
 
             total = await db.execute(
                 select(func.count()).where(Incident.first_seen >= start_time)
@@ -386,9 +395,11 @@ class IncidentManager:
 
             return {
                 "total_incidents": total.scalar(),
-                "by_status": dict(by_status.all()),
-                "by_risk_level": dict(by_risk.all()),
-                "by_classification": dict(by_classification.all()),
+                "by_status": {row[0]: row[1] for row in by_status.all()},
+                "by_risk_level": {row[0]: row[1] for row in by_risk.all()},
+                "by_classification": {
+                    row[0]: row[1] for row in by_classification.all()
+                },
                 "avg_threat_score": round(avg_score.scalar() or 0, 2),
                 "time_range_hours": hours,
             }

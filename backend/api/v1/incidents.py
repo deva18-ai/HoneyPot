@@ -1,18 +1,22 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import and_, desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from backend.api.deps import get_current_active_user, require_admin
-from backend.db.session import get_db
+from backend.api.deps import (
+    ACTIVE_USER_DEPENDENCY,
+    ADMIN_USER_DEPENDENCY,
+    DB_DEPENDENCY,
+)
 from backend.models import (
     Event,
     Incident,
     IncidentEvent,
     IncidentEvidence,
     IncidentNote,
+    MitreTechnique,
     User,
 )
 from backend.schemas import (
@@ -44,8 +48,8 @@ async def list_incidents(
     end_time: datetime | None = None,
     min_score: int | None = None,
     max_score: int | None = None,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = DB_DEPENDENCY,
+    current_user: User = ACTIVE_USER_DEPENDENCY,
 ):
     query = select(Incident).options(
         selectinload(Incident.assignee),
@@ -74,7 +78,7 @@ async def list_incidents(
     query = query.order_by(desc(Incident.first_seen))
 
     count_query = select(func.count()).select_from(query.subquery())
-    total = (await db.execute(count_query)).scalar()
+    total = (await db.execute(count_query)).scalar_one()
 
     query = query.offset((page - 1) * page_size).limit(page_size)
     result = await db.execute(query)
@@ -92,10 +96,10 @@ async def list_incidents(
 @router.get("/stats/summary")
 async def get_incident_stats(
     hours: int = Query(24, ge=1, le=720),
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = DB_DEPENDENCY,
+    current_user: User = ACTIVE_USER_DEPENDENCY,
 ):
-    start_time = datetime.now(timezone.utc) - timedelta(hours=hours)
+    start_time = datetime.now(UTC) - timedelta(hours=hours)
 
     total = await db.execute(
         select(func.count()).where(Incident.first_seen >= start_time)
@@ -135,9 +139,9 @@ async def get_incident_stats(
 
     return {
         "total_incidents": total.scalar(),
-        "by_status": dict(by_status.all()),
-        "by_risk_level": dict(by_risk.all()),
-        "by_classification": dict(by_classification.all()),
+        "by_status": {row[0]: row[1] for row in by_status.all()},
+        "by_risk_level": {row[0]: row[1] for row in by_risk.all()},
+        "by_classification": {row[0]: row[1] for row in by_classification.all()},
         "avg_threat_score": round(avg_score.scalar() or 0, 2),
         "open_critical": open_critical.scalar(),
         "time_range_hours": hours,
@@ -147,8 +151,8 @@ async def get_incident_stats(
 @router.get("/{incident_id}", response_model=IncidentResponse)
 async def get_incident(
     incident_id: int,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = DB_DEPENDENCY,
+    current_user: User = ACTIVE_USER_DEPENDENCY,
 ):
     result = await db.execute(
         select(Incident)
@@ -169,8 +173,8 @@ async def get_incident(
 @router.get("/{incident_id}/timeline")
 async def get_incident_timeline(
     incident_id: int,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = DB_DEPENDENCY,
+    current_user: User = ACTIVE_USER_DEPENDENCY,
 ):
     result = await db.execute(
         select(Incident)
@@ -182,7 +186,7 @@ async def get_incident_timeline(
         raise HTTPException(status_code=404, detail="Incident not found")
 
     timeline = []
-    for ie in sorted(incident.events, key=lambda x: x.sequence):
+    for ie in sorted(incident.events, key=lambda x: x.sequence or 0):
         e = ie.event
         timeline.append(
             {
@@ -215,8 +219,8 @@ async def get_incident_timeline(
 @router.get("/{incident_id}/evidence")
 async def get_incident_evidence(
     incident_id: int,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = DB_DEPENDENCY,
+    current_user: User = ACTIVE_USER_DEPENDENCY,
 ):
     result = await db.execute(
         select(Incident)
@@ -238,8 +242,8 @@ async def get_incident_evidence(
 @router.get("/{incident_id}/mitre")
 async def get_incident_mitre(
     incident_id: int,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = DB_DEPENDENCY,
+    current_user: User = ACTIVE_USER_DEPENDENCY,
 ):
     result = await db.execute(select(Incident).where(Incident.id == incident_id))
     incident = result.scalar_one_or_none()
@@ -250,10 +254,10 @@ async def get_incident_mitre(
     if incident.mitre_techniques:
         technique_ids = incident.mitre_techniques.split(",")
         for tid in technique_ids:
-            result = await db.execute(
+            technique_result = await db.execute(
                 select(MitreTechnique).where(MitreTechnique.technique_id == tid.strip())
             )
-            technique = result.scalar_one_or_none()
+            technique = technique_result.scalar_one_or_none()
             if technique:
                 techniques.append(
                     {
@@ -272,8 +276,8 @@ async def get_incident_mitre(
 @router.post("", response_model=IncidentResponse, status_code=201)
 async def create_incident(
     incident_data: IncidentCreate,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_admin),
+    db: AsyncSession = DB_DEPENDENCY,
+    current_user: User = ADMIN_USER_DEPENDENCY,
 ):
     from backend.services.incident import generate_incident_id
 
@@ -292,8 +296,8 @@ async def create_incident(
 async def update_incident(
     incident_id: int,
     incident_data: IncidentUpdate,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_admin),
+    db: AsyncSession = DB_DEPENDENCY,
+    current_user: User = ADMIN_USER_DEPENDENCY,
 ):
     result = await db.execute(select(Incident).where(Incident.id == incident_id))
     incident = result.scalar_one_or_none()
@@ -304,14 +308,14 @@ async def update_incident(
     for field, value in update_data.items():
         setattr(incident, field, value)
 
-    incident.updated_at = datetime.now(timezone.utc)
+    incident.updated_at = datetime.now(UTC)
 
     if incident_data.status in [
         IncidentStatus.RESOLVED,
         IncidentStatus.CLOSED,
         IncidentStatus.FALSE_POSITIVE,
     ]:
-        incident.closed_at = datetime.now(timezone.utc)
+        incident.closed_at = datetime.now(UTC)
         incident.closed_by = current_user.id
 
     await db.commit()
@@ -323,8 +327,8 @@ async def update_incident(
 async def add_incident_note(
     incident_id: int,
     note_data: IncidentNoteCreate,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_admin),
+    db: AsyncSession = DB_DEPENDENCY,
+    current_user: User = ADMIN_USER_DEPENDENCY,
 ):
     result = await db.execute(select(Incident).where(Incident.id == incident_id))
     incident = result.scalar_one_or_none()
@@ -335,7 +339,7 @@ async def add_incident_note(
         incident_id=incident_id, author_id=current_user.id, **note_data.model_dump()
     )
     db.add(note)
-    incident.updated_at = datetime.now(timezone.utc)
+    incident.updated_at = datetime.now(UTC)
     await db.commit()
     await db.refresh(note)
     return note
@@ -345,8 +349,8 @@ async def add_incident_note(
 async def add_incident_evidence(
     incident_id: int,
     evidence_data: IncidentEvidenceCreate,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_admin),
+    db: AsyncSession = DB_DEPENDENCY,
+    current_user: User = ADMIN_USER_DEPENDENCY,
 ):
     result = await db.execute(select(Incident).where(Incident.id == incident_id))
     incident = result.scalar_one_or_none()
@@ -355,7 +359,7 @@ async def add_incident_evidence(
 
     evidence = IncidentEvidence(incident_id=incident_id, **evidence_data.model_dump())
     db.add(evidence)
-    incident.updated_at = datetime.now(timezone.utc)
+    incident.updated_at = datetime.now(UTC)
     await db.commit()
     await db.refresh(evidence)
     return evidence
@@ -364,8 +368,8 @@ async def add_incident_evidence(
 @router.delete("/{incident_id}")
 async def delete_incident(
     incident_id: int,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = DB_DEPENDENCY,
+    current_user: User = ACTIVE_USER_DEPENDENCY,
 ):
     if current_user.role != "admin":
         raise HTTPException(status_code=403, detail="Only admins can delete incidents")
@@ -384,8 +388,8 @@ async def delete_incident(
 async def link_events_to_incident(
     incident_id: int,
     event_ids: list[int],
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_admin),
+    db: AsyncSession = DB_DEPENDENCY,
+    current_user: User = ADMIN_USER_DEPENDENCY,
 ):
     result = await db.execute(select(Incident).where(Incident.id == incident_id))
     incident = result.scalar_one_or_none()
@@ -417,9 +421,6 @@ async def link_events_to_incident(
         db.add(ie)
 
     incident.event_count = len(event_ids)
-    incident.updated_at = datetime.now(timezone.utc)
+    incident.updated_at = datetime.now(UTC)
     await db.commit()
     return {"message": f"Linked {len(event_ids)} events to incident"}
-
-
-from backend.models import MitreTechnique

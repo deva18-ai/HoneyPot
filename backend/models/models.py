@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy import (
     Boolean,
@@ -13,62 +13,63 @@ from sqlalchemy import (
 from sqlalchemy.orm import declarative_base, relationship
 
 Base = declarative_base()
+Base.__allow_unmapped__ = True
 
 
 def utc_now():
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 class User(Base):
     __tablename__ = "users"
 
-    id = Column(Integer, primary_key=True, autoincrement=True)
+    id: int = Column(Integer, primary_key=True, autoincrement=True)
     username = Column(String(100), unique=True, nullable=False, index=True)
     full_name = Column(String(200), nullable=False, default="")
     email = Column(String(255), unique=True, nullable=True, index=True)
-    password_hash = Column(String(255), nullable=False)
-    role = Column(String(20), nullable=False, default="viewer")
-    is_active = Column(Boolean, default=True)
+    password_hash: str = Column(String(255), nullable=False)
+    role: str = Column(String(20), nullable=False, default="viewer")
+    is_active: bool = Column(Boolean, default=True)
     created_at = Column(DateTime(timezone=True), default=utc_now)
     updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
     last_login = Column(DateTime(timezone=True), nullable=True)
 
-    refresh_tokens = relationship(
+    refresh_tokens: list["RefreshToken"] = relationship(
         "RefreshToken", back_populates="user", cascade="all, delete-orphan"
     )
-    incidents = relationship(
+    incidents: list["Incident"] = relationship(
         "Incident", back_populates="assignee", foreign_keys="Incident.assignee_id"
     )
-    notes = relationship("IncidentNote", back_populates="author")
+    notes: list["IncidentNote"] = relationship("IncidentNote", back_populates="author")
 
 
 class RefreshToken(Base):
     __tablename__ = "refresh_tokens"
 
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    user_id = Column(
+    id: int = Column(Integer, primary_key=True, autoincrement=True)
+    user_id: int = Column(
         Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
     token_hash = Column(String(255), unique=True, nullable=False, index=True)
-    expires_at = Column(DateTime(timezone=True), nullable=False)
+    expires_at: datetime = Column(DateTime(timezone=True), nullable=False)
     created_at = Column(DateTime(timezone=True), default=utc_now)
     revoked_at = Column(DateTime(timezone=True), nullable=True)
     user_agent = Column(Text, nullable=True)
     ip_address = Column(String(45), nullable=True)
 
-    user = relationship("User", back_populates="refresh_tokens")
+    user: User = relationship("User", back_populates="refresh_tokens")
 
 
 class Event(Base):
     __tablename__ = "events"
 
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    timestamp = Column(
+    id: int = Column(Integer, primary_key=True, autoincrement=True)
+    timestamp: datetime = Column(
         DateTime(timezone=True), default=utc_now, nullable=False, index=True
     )
-    source_ip = Column(String(45), nullable=False, index=True)
-    service = Column(String(50), nullable=False, index=True)
-    event_type = Column(String(100), nullable=False, index=True)
+    source_ip: str = Column(String(45), nullable=False, index=True)
+    service: str = Column(String(50), nullable=False, index=True)
+    event_type: str = Column(String(100), nullable=False, index=True)
     username = Column(String(255), nullable=True)
     password = Column(Text, nullable=True)
     request_path = Column(String(500), nullable=True)
@@ -91,8 +92,8 @@ class Event(Base):
     confidence = Column(String(20), nullable=True)
     enriched_data = Column(Text, nullable=True)
 
-    session = relationship("Session", back_populates="events")
-    alerts = relationship("Alert", back_populates="event")
+    session: "Session" = relationship("Session", back_populates="events")
+    alerts: list["Alert"] = relationship("Alert", back_populates="event")
 
     __table_args__ = (
         Index("ix_events_ip_time", "source_ip", "timestamp"),
@@ -107,7 +108,7 @@ class Event(Base):
 class Session(Base):
     __tablename__ = "sessions"
 
-    id = Column(Integer, primary_key=True, autoincrement=True)
+    id: int = Column(Integer, primary_key=True, autoincrement=True)
     source_ip = Column(String(45), nullable=False, index=True)
     service = Column(String(50), nullable=False, index=True)
     started_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
@@ -118,7 +119,7 @@ class Session(Base):
     threat_score = Column(Integer, default=0)
     mitre_techniques = Column(Text, nullable=True)
 
-    events = relationship(
+    events: list[Event] = relationship(
         "Event", back_populates="session", cascade="all, delete-orphan"
     )
 
@@ -132,7 +133,7 @@ class Session(Base):
 class Alert(Base):
     __tablename__ = "alerts"
 
-    id = Column(Integer, primary_key=True, autoincrement=True)
+    id: int = Column(Integer, primary_key=True, autoincrement=True)
     event_id = Column(
         Integer, ForeignKey("events.id", ondelete="CASCADE"), nullable=False, index=True
     )
@@ -147,7 +148,7 @@ class Alert(Base):
         Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
 
-    event = relationship("Event", back_populates="alerts")
+    event: Event = relationship("Event", back_populates="alerts")
 
     __table_args__ = (
         Index("ix_alerts_type_time", "alert_type", "created_at"),
@@ -171,9 +172,7 @@ class IPStats(Base):
     first_seen = Column(DateTime(timezone=True), default=utc_now)
     is_blocked = Column(Boolean, default=False)
 
-    __table_args__ = (
-        Index("ix_ip_stats_blocked_score", "is_blocked", "threat_score"),
-    )
+    __table_args__ = (Index("ix_ip_stats_blocked_score", "is_blocked", "threat_score"),)
 
 
 class Honeytoken(Base):
@@ -192,22 +191,24 @@ class Honeytoken(Base):
 class Incident(Base):
     __tablename__ = "incidents"
 
-    id = Column(Integer, primary_key=True, autoincrement=True)
+    id: int = Column(Integer, primary_key=True, autoincrement=True)
     incident_id = Column(String(50), unique=True, nullable=False, index=True)
     title = Column(String(500), nullable=True)
-    risk_level = Column(String(20), nullable=False, default="LOW", index=True)
-    threat_score = Column(Integer, default=0, index=True)
-    classification = Column(String(200), nullable=False, index=True)
-    status = Column(String(30), nullable=False, default="open", index=True)
+    risk_level: str = Column(String(20), nullable=False, default="LOW", index=True)
+    threat_score: int = Column(Integer, default=0, index=True)
+    classification: str = Column(String(200), nullable=False, index=True)
+    status: str = Column(String(30), nullable=False, default="open", index=True)
     source_ip = Column(String(45), nullable=False, index=True)
     target_service = Column(String(50), nullable=True)
-    first_seen = Column(
+    first_seen: datetime = Column(
         DateTime(timezone=True), default=utc_now, nullable=False, index=True
     )
-    last_seen = Column(DateTime(timezone=True), default=utc_now, nullable=False)
-    duration_seconds = Column(Integer, default=0)
-    event_count = Column(Integer, default=0)
-    alert_count = Column(Integer, default=0)
+    last_seen: datetime = Column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )
+    duration_seconds: int = Column(Integer, default=0)
+    event_count: int = Column(Integer, default=0)
+    alert_count: int = Column(Integer, default=0)
     assignee_id = Column(
         Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
@@ -220,16 +221,16 @@ class Incident(Base):
         Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
 
-    assignee = relationship(
+    assignee: User | None = relationship(
         "User", back_populates="incidents", foreign_keys=[assignee_id]
     )
-    events = relationship(
+    events: list["IncidentEvent"] = relationship(
         "IncidentEvent", back_populates="incident", cascade="all, delete-orphan"
     )
-    notes = relationship(
+    notes: list["IncidentNote"] = relationship(
         "IncidentNote", back_populates="incident", cascade="all, delete-orphan"
     )
-    evidence = relationship(
+    evidence: list["IncidentEvidence"] = relationship(
         "IncidentEvidence", back_populates="incident", cascade="all, delete-orphan"
     )
 
@@ -244,7 +245,7 @@ class Incident(Base):
 class IncidentEvent(Base):
     __tablename__ = "incident_events"
 
-    id = Column(Integer, primary_key=True, autoincrement=True)
+    id: int = Column(Integer, primary_key=True, autoincrement=True)
     incident_id = Column(
         Integer,
         ForeignKey("incidents.id", ondelete="CASCADE"),
@@ -254,12 +255,12 @@ class IncidentEvent(Base):
     event_id = Column(
         Integer, ForeignKey("events.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    sequence = Column(Integer, default=0)
+    sequence: int = Column(Integer, default=0)
     behavior_stage = Column(String(100), nullable=True)
     is_key_event = Column(Boolean, default=False)
 
-    incident = relationship("Incident", back_populates="events")
-    event = relationship("Event")
+    incident: Incident = relationship("Incident", back_populates="events")
+    event: Event = relationship("Event")
 
 
 class IncidentNote(Base):
@@ -280,8 +281,8 @@ class IncidentNote(Base):
     created_at = Column(DateTime(timezone=True), default=utc_now)
     updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
 
-    incident = relationship("Incident", back_populates="notes")
-    author = relationship("User", back_populates="notes")
+    incident: Incident = relationship("Incident", back_populates="notes")
+    author: User | None = relationship("User", back_populates="notes")
 
 
 class IncidentEvidence(Base):
@@ -303,7 +304,7 @@ class IncidentEvidence(Base):
     size_bytes = Column(Integer, default=0)
     created_at = Column(DateTime(timezone=True), default=utc_now)
 
-    incident = relationship("Incident", back_populates="evidence")
+    incident: Incident = relationship("Incident", back_populates="evidence")
 
 
 class MitreTechnique(Base):

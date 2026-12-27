@@ -84,14 +84,18 @@ relying on it for operational changes.
 
 ### Backend Setup
 ```powershell
-# From the repository root. Keep any existing .env.
-py -m venv .venv
+# From the repository root. Never replace an existing .env.
+if (-not (Test-Path .venv)) { py -m venv .venv }
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+# Set a random 32-byte key for this PowerShell session. This does not write to
+# or overwrite .env; put a generated value there manually for repeatable use.
+$secretBytes = [byte[]]::new(32)
+[System.Security.Cryptography.RandomNumberGenerator]::Fill($secretBytes)
+$env:SECRET_KEY = [Convert]::ToBase64String($secretBytes)
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 
-# The additive user-profile migration is safe to apply after reviewing a backup.
-# Existing SQLite data is never dropped or recreated by this command.
-.\.venv\Scripts\python.exe -m alembic upgrade head
+# Back up an existing database before applying migrations (see below).
+.\.venv\Scripts\python.exe -m alembic -c backend\alembic.ini upgrade head
 .\.venv\Scripts\python.exe -m backend.scripts.seed_mitre
 
 # Terminal 1: FastAPI backend, localhost only
@@ -120,20 +124,24 @@ the local agent, so the published honeypot container ports are not active in
 that setup. The React dashboard is run separately with Vite.
 
 ### Dashboard Setup
-```bash
-cd dashboard
+```powershell
+Set-Location dashboard
 npm install
-npm run dev -- --host 127.0.0.1  # http://127.0.0.1:5173
+.\node_modules\.bin\vite.cmd --host 127.0.0.1 --port 5173 --strictPort
 # OR build static assets to backend/dashboard
 npm run build
 ```
 
 ### Docker (localhost only)
 
-The Compose file binds published ports to `127.0.0.1`. Do not change these
-bindings to `0.0.0.0` or expose honeypot ports to a LAN or the Internet.
-```bash
-docker-compose up -d --build
+Every published Compose port is bound to `127.0.0.1`. Never change host
+bindings to `0.0.0.0` or expose honeypot services to a LAN or the Internet.
+Compose requires `SECRET_KEY`, `POSTGRES_PASSWORD`, and
+`GRAFANA_ADMIN_PASSWORD` in `.env`; use an alphanumeric PostgreSQL password so
+it is safe in the Compose URL. The Compose sample does not start the independent
+local agent, so its honeypot port mappings do not start honeypot listeners.
+```powershell
+docker compose up -d --build
 ```
 
 ---
@@ -142,8 +150,9 @@ docker-compose up -d --build
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `SECRET_KEY` | JWT signing key (REQUIRED in production) | - |
+| `SECRET_KEY` | Random JWT signing key; at least 32 characters in every environment | required |
 | `DATABASE_URL` | SQLAlchemy async connection string | `sqlite+aiosqlite:///./data/honeytrap.db` |
+| `CORS_ORIGINS` | Credentialed browser origins; explicit localhost JSON array only | `http://127.0.0.1:5173`, `http://localhost:5173` |
 | `REDIS_URL` | Redis for caching/queue | `redis://localhost:6379/0` |
 | `BRUTE_FORCE_THRESHOLD` | Failed logins before alert | 5 |
 | `SCAN_SERVICE_THRESHOLD` | Services hit before scan alert | 3 |
@@ -153,21 +162,59 @@ docker-compose up -d --build
 ### Existing SQLite databases
 
 FastAPI startup calls SQLAlchemy `create_all`; it creates missing tables but
-does not upgrade existing tables. The Alembic history contains an initial
-FastAPI schema and an index revision, but does not migrate the older Flask
-SQLite schema. The existing `data/honeytrap.db` was observed without
-`events.classification`, which causes current event queries and persistence to
-fail. Preserve existing data, make a separate backup, and review or write a
-data-preserving migration for that exact schema before using it. Do not delete
-or recreate an existing database as a shortcut.
+does not add columns to existing tables. Alembic revision
+`c03f58a07a1e_add_event_classification` adds nullable `events.classification`
+when absent. Earlier index creation is also guarded when an older table lacks
+indexed columns. Existing event rows remain and receive a NULL classification.
+The profile migration adds `users.full_name`. This does not convert every
+historical legacy Flask schema to the current FastAPI schema.
 
-The current authentication change adds `users.full_name` through Alembic.
-Back up an existing database before running `alembic upgrade head`. The older
-SQLite database may also need a separate reviewed migration for other missing
-FastAPI columns such as `events.classification`; the user-profile migration
-does not repair unrelated legacy schema differences.
+Stop the backend and agent before migration. Create a unique backup and verify
+it before upgrading:
+
+```powershell
+$backup = ".\data\honeytrap.db.$(Get-Date -Format yyyyMMdd-HHmmss).backup"
+Copy-Item -LiteralPath .\data\honeytrap.db -Destination $backup
+Get-Item -LiteralPath $backup | Select-Object FullName, Length
+.\.venv\Scripts\python.exe -m alembic -c backend\alembic.ini upgrade head
+```
+
+Rollback by stopping the app, keeping the migrated file, and restoring the
+exact backup path printed above:
+
+```powershell
+Copy-Item -LiteralPath .\data\honeytrap.db -Destination .\data\honeytrap.db.after-migration
+Copy-Item -LiteralPath $backup -Destination .\data\honeytrap.db -Force
+```
+
+The migration downgrade intentionally leaves `events.classification` in place
+to avoid discarding data. Restore the backup for rollback; do not rely on
+Alembic downgrade to reverse this data-preserving migration. Test an older file
+copy first and keep the backup until the API and dashboard have been checked.
 
 ---
+
+## Implemented scope and known limitations
+
+The FastAPI MVP implements Viewer self-registration, login, access and refresh
+tokens, refresh rotation, CSRF validation, logout, current-user/profile
+endpoints, password changes, Admin-only user management, and authenticated
+WebSocket feeds. Public registration always creates a Viewer. Passwords are
+stored as Argon2 hashes; refresh-token records store SHA-256 digests.
+
+There is no email verification, password recovery/reset, MFA, or account invite
+flow. A lost password cannot be recovered through the application, including by
+an Admin. Logout and password changes revoke refresh sessions; access tokens
+already issued remain valid until their short expiry. The local agent runs only
+SSH, FTP, Telnet, and a synthetic DB listener on loopback. It has no HTTP
+honeypot, heartbeat recovery, or remote control socket. Dashboard status reads
+the actual agent control socket; several other dashboard service/settings
+controls remain placeholders.
+
+`backend/app.py` is retained legacy Flask code, separate from the current
+FastAPI dashboard. Its optional demo login credentials come only from
+`LEGACY_DEMO_ADMIN_PASSWORD` and `LEGACY_DEMO_VIEWER_PASSWORD`. Do not use
+shared/default values or run it against the same database as FastAPI.
 
 ## 📡 API Endpoints
 
@@ -243,6 +290,11 @@ token in memory.
 
 ## 🧪 Testing
 
+CI installs the project and development dependencies from `pyproject.toml`; Flask is included for the
+retained legacy app. Ruff 0.17.8 and MyPy 1.19.1 are pinned in CI. SQLAlchemy
+is constrained to 2.0.x because SQLAlchemy 2.1 removed the configured ORM MyPy
+plugin.
+
 ```bash
 # Backend tests (PowerShell)
 .\.venv\Scripts\python.exe -m pytest backend\tests tests -v
@@ -296,7 +348,7 @@ HoneyTrap/
 
 ## Demo accounts
 
-Demo seeding is disabled by default. The repository contains no demo passwords.
+FastAPI demo seeding is disabled by default. No default demo passwords are shipped; credentials must be supplied explicitly.
 To explicitly configure local demo accounts, use a PowerShell terminal from the
 repository root and supply private values interactively:
 
@@ -326,24 +378,30 @@ and password you configured. Keep these values local and do not reuse them.
 
 ---
 
-## 🛡️ Security Notes
+## ??? Security Notes
 
-- Registered FastAPI user passwords are hashed with Argon2id
-- Honeypot event credentials are redacted before persistence
-- Short-lived access tokens held in memory; refresh tokens are HttpOnly cookies
-  with SameSite=Lax, CSRF double-submit validation, rotation, and revocation
-- Signup, login, refresh, and password change are rate limited
-- Legacy Flask SQLite logger uses WAL mode and an event hash chain
-- No external connections without explicit configuration
-- FastAPI bearer tokens are required on protected API routes and WebSockets
-- No CSP, HSTS, or secure-cookie middleware is configured on the FastAPI app
+- FastAPI user passwords use Argon2id; `SECRET_KEY` must be at least 32
+  characters in every environment.
+- Password fields are redacted from event persistence and returned event data;
+  synthetic credential tests found no credential in application logs. Do not
+  put credentials into free-text payloads.
+- Refresh tokens are HttpOnly cookies, hashed in the database, rotated, and
+  protected by a double-submit CSRF check. Secure cookies are enabled outside
+  development/test. Access tokens remain valid until expiry after logout.
+- Protected API routes and both WebSocket feeds require authentication. CORS
+  allows explicit loopback origins only and uses credentialed requests.
+- Demo seeding is opt-in and requires per-account environment values. No
+  default FastAPI admin account or password exists.
+- Docker Compose ports remain bound to `127.0.0.1`; do not publish services
+  publicly. Compose requires operator-supplied database and Grafana passwords.
+- The app does not provide password recovery/reset, MFA, or email verification.
 
 ### Legacy Flask application
 
 `backend/app.py` is a separate legacy Flask implementation. FastAPI does not
 import it, but it can be started explicitly with `python -m backend.app`. It
-retains separate demo login behavior and a SQLite event logger. The logger
-redacts submitted passwords before writing events. Use the FastAPI commands
+retains environment-configured demo login behavior and a SQLite event logger.
+The logger redacts submitted passwords before writing events. Use the FastAPI commands
 above for the current dashboard MVP and do not run both applications against
 the same database.
 

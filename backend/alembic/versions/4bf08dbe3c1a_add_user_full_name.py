@@ -6,8 +6,9 @@ Revises: 921a83407831
 
 from collections.abc import Sequence
 
-from alembic import op
 import sqlalchemy as sa
+
+from alembic import op
 
 revision: str = "4bf08dbe3c1a"
 down_revision: str | Sequence[str] | None = "921a83407831"
@@ -22,7 +23,9 @@ def upgrade() -> None:
     }:
         op.add_column(
             "users",
-            sa.Column("full_name", sa.String(length=200), nullable=False, server_default=""),
+            sa.Column(
+                "full_name", sa.String(length=200), nullable=False, server_default=""
+            ),
         )
 
 

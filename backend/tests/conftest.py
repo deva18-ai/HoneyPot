@@ -6,8 +6,8 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
-from backend.core.security import hash_password
 from backend.api.v1.auth import limiter
+from backend.core.security import hash_password
 from backend.db.session import get_db
 from backend.main import app
 from backend.models import Base, User

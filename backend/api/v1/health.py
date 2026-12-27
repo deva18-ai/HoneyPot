@@ -1,9 +1,11 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter
+from redis.exceptions import RedisError
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.api.deps import DB_DEPENDENCY
 from backend.core.config import get_settings
-from backend.db.session import get_db
 from backend.schemas import HealthResponse
 
 settings = get_settings()
@@ -11,13 +13,13 @@ router = APIRouter(prefix="/health", tags=["health"])
 
 
 @router.get("", response_model=HealthResponse)
-async def health_check(db: AsyncSession = Depends(get_db)):
+async def health_check(db: AsyncSession = DB_DEPENDENCY):
     db_status = "healthy"
     redis_status = "not_configured"
 
     try:
         await db.execute(text("SELECT 1"))
-    except Exception:  # noqa: BLE001
+    except SQLAlchemyError:
         db_status = "unhealthy"
 
     try:
@@ -27,7 +29,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
         await r.ping()
         await r.close()
         redis_status = "healthy"
-    except Exception:  # noqa: BLE001
+    except (RedisError, OSError, TimeoutError):
         redis_status = "unhealthy"
 
     return HealthResponse(
@@ -40,11 +42,11 @@ async def health_check(db: AsyncSession = Depends(get_db)):
 
 
 @router.get("/ready")
-async def readiness_check(db: AsyncSession = Depends(get_db)):
+async def readiness_check(db: AsyncSession = DB_DEPENDENCY):
     try:
         await db.execute(text("SELECT 1"))
         return {"status": "ready"}
-    except Exception:  # noqa: BLE001
+    except SQLAlchemyError:
         return {"status": "not_ready"}, 503
 
 
