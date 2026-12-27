@@ -5,7 +5,7 @@ from sqlalchemy import and_, desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from backend.api.deps import get_current_active_user
+from backend.api.deps import get_current_active_user, require_admin
 from backend.db.session import get_db
 from backend.models import (
     Event,
@@ -273,7 +273,7 @@ async def get_incident_mitre(
 async def create_incident(
     incident_data: IncidentCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_admin),
 ):
     from backend.services.incident import generate_incident_id
 
@@ -293,7 +293,7 @@ async def update_incident(
     incident_id: int,
     incident_data: IncidentUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_admin),
 ):
     result = await db.execute(select(Incident).where(Incident.id == incident_id))
     incident = result.scalar_one_or_none()
@@ -324,7 +324,7 @@ async def add_incident_note(
     incident_id: int,
     note_data: IncidentNoteCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_admin),
 ):
     result = await db.execute(select(Incident).where(Incident.id == incident_id))
     incident = result.scalar_one_or_none()
@@ -346,7 +346,7 @@ async def add_incident_evidence(
     incident_id: int,
     evidence_data: IncidentEvidenceCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_admin),
 ):
     result = await db.execute(select(Incident).where(Incident.id == incident_id))
     incident = result.scalar_one_or_none()
@@ -385,7 +385,7 @@ async def link_events_to_incident(
     incident_id: int,
     event_ids: list[int],
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_admin),
 ):
     result = await db.execute(select(Incident).where(Incident.id == incident_id))
     incident = result.scalar_one_or_none()

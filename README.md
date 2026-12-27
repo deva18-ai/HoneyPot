@@ -15,7 +15,7 @@ Run HoneyTrap only on a private/isolated lab network or VM. Do not expose it to 
 - **FTP** (port 2121) - FTP auth sequence
 - **Telnet** (port 2323) - Telnet login emulation
 - **Database** (port 9090) - PostgreSQL banner probe
-- **HTTP Honeypot** (port 8081) - Web admin panels, WP login, phpMyAdmin, .env traps
+- **Legacy HTTP decoys** - Flask `/decoy/files` route; no HTTP honeypot listener is started by the current agent
 
 ### Detection & Classification
 - **10 Attack Categories**: Brute Force, Credential Stuffing, Port Scan, Service Scan, Web Recon, Exploit Attempt, Credential Abuse, Lateral Movement, Data Exfil, C2
@@ -23,6 +23,10 @@ Run HoneyTrap only on a private/isolated lab network or VM. Do not expose it to 
 - **MITRE ATT&CK Mapping**: 46+ techniques across 14 tactics
 - **Behavioral Analysis**: Event sequencing, stage detection (Initial Access → Execution → Persistence → etc.)
 - **Anomaly Detection**: Statistical spike detection, baseline profiling
+
+Several dashboard pages are MVP views. Service toggle/configuration controls and
+some reporting/settings controls are placeholders; review each screen before
+relying on it for operational changes.
 
 ### Incident Management
 - **Auto-correlation**: Groups related events by IP + time window
@@ -79,38 +83,55 @@ Run HoneyTrap only on a private/isolated lab network or VM. Do not expose it to 
 - Redis (optional, for caching/queue)
 
 ### Backend Setup
-```bash
-# Create virtual environment
-python3 -m venv .venv
-source .venv/bin/activate  # Windows: .venv\Scripts\activate
+```powershell
+# From the repository root. Keep any existing .env.
+py -m venv .venv
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 
-# Install dependencies
-pip install -r requirements.txt
+# The additive user-profile migration is safe to apply after reviewing a backup.
+# Existing SQLite data is never dropped or recreated by this command.
+.\.venv\Scripts\python.exe -m alembic upgrade head
+.\.venv\Scripts\python.exe -m backend.scripts.seed_mitre
 
-# Configure environment
-cp .env.example .env
-# Edit .env with your settings (SECRET_KEY required for production!)
-
-# Initialize database (runs migrations)
-alembic upgrade head
-
-# Seed MITRE ATT&CK techniques
-python -m backend.scripts.seed_mitre
-
-# Start backend
-python -m backend.main
+# Terminal 1: FastAPI backend, localhost only
+.\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8080
 ```
+
+### Local agent
+
+In a second PowerShell terminal, from the repository root:
+
+```powershell
+.\.venv\Scripts\python.exe -m backend.agent.main start
+.\.venv\Scripts\python.exe -m backend.agent.main status
+.\.venv\Scripts\python.exe -m backend.agent.main stop
+```
+
+The current agent MVP starts SSH, FTP, Telnet, and a synthetic DB listener on
+loopback. The HTTP honeypot listed above is not implemented by this agent. The
+agent stores its PID under `data/agent/`, writes daemon output to
+`data/agent/agent.log`, and uses a loopback control socket. It has no
+heartbeat-based recovery.
+Dashboard service status uses the local agent control socket, and Admin service
+toggles call that socket through the API. Docker Compose currently
+starts the API, PostgreSQL, Redis, Prometheus, and Grafana; it does not start
+the local agent, so the published honeypot container ports are not active in
+that setup. The React dashboard is run separately with Vite.
 
 ### Dashboard Setup
 ```bash
 cd dashboard
 npm install
-npm run dev  # Development with hot reload
-# OR
-npm run build  # Production build (outputs to backend/dashboard)
+npm run dev -- --host 127.0.0.1  # http://127.0.0.1:5173
+# OR build static assets to backend/dashboard
+npm run build
 ```
 
-### Docker (Production)
+### Docker (localhost only)
+
+The Compose file binds published ports to `127.0.0.1`. Do not change these
+bindings to `0.0.0.0` or expose honeypot ports to a LAN or the Internet.
 ```bash
 docker-compose up -d --build
 ```
@@ -129,15 +150,45 @@ docker-compose up -d --build
 | `TELEGRAM_BOT_TOKEN` | Bot token for alerts | - |
 | `SMTP_HOST` | Email server for alerts | - |
 
+### Existing SQLite databases
+
+FastAPI startup calls SQLAlchemy `create_all`; it creates missing tables but
+does not upgrade existing tables. The Alembic history contains an initial
+FastAPI schema and an index revision, but does not migrate the older Flask
+SQLite schema. The existing `data/honeytrap.db` was observed without
+`events.classification`, which causes current event queries and persistence to
+fail. Preserve existing data, make a separate backup, and review or write a
+data-preserving migration for that exact schema before using it. Do not delete
+or recreate an existing database as a shortcut.
+
+The current authentication change adds `users.full_name` through Alembic.
+Back up an existing database before running `alembic upgrade head`. The older
+SQLite database may also need a separate reviewed migration for other missing
+FastAPI columns such as `events.classification`; the user-profile migration
+does not repair unrelated legacy schema differences.
+
 ---
 
 ## 📡 API Endpoints
 
 ### Authentication
-- `POST /api/v1/auth/login` - Login (form data)
-- `POST /api/v1/auth/refresh` - Refresh access token
-- `POST /api/v1/auth/logout` - Revoke refresh token
-- `GET /api/v1/auth/me` - Current user info
+- `POST /api/v1/auth/register` - Public Viewer registration (JSON; requires accepted terms)
+- `POST /api/v1/auth/login` - Login using form fields `username` (email or username) and `password`
+- `POST /api/v1/auth/refresh` - Rotate the HttpOnly refresh cookie; requires `X-CSRF-Token`
+- `POST /api/v1/auth/logout` - Authenticated logout; revokes refresh cookie and requires `X-CSRF-Token`
+- `GET /api/v1/auth/me` - Current profile (access token required)
+- `PATCH /api/v1/auth/me` - Update current full name and email
+- `POST /api/v1/auth/change-password` - Verify current password, change password, revoke sessions
+- `GET /api/v1/users` - Search/list users (Admin only)
+- `POST /api/v1/users` - Create user (Admin only)
+- `PATCH /api/v1/users/{id}` - Change role, status, name, or email (Admin only)
+- `GET /api/v1/services/status` - Current agent status (authenticated)
+- `POST /api/v1/services/{service}/{start|stop|restart}` - Agent control (Admin only)
+
+Public registration always creates a Viewer account. Admin-created accounts use
+the separate `/api/v1/users` endpoint. Refresh tokens are not returned in JSON
+or stored in browser storage; the dashboard keeps only the short-lived access
+token in memory.
 
 ### Dashboard
 - `GET /api/v1/dashboard/stats` - Dashboard KPIs
@@ -185,19 +236,21 @@ docker-compose up -d --build
 - `GET /api/v1/reports/list` - Generated reports
 
 ### WebSocket
-- `WS /ws/events` - Real-time events
-- `WS /ws/alerts` - Real-time alerts
+- `WS /ws/events` - Authenticated event feed; access token sent as a WebSocket subprotocol
+- `WS /ws/alerts` - Authenticated alert feed; access token sent as a WebSocket subprotocol
 
 ---
 
 ## 🧪 Testing
 
 ```bash
-# Backend tests
-pytest tests/ -v --cov=backend
+# Backend tests (PowerShell)
+.\.venv\Scripts\python.exe -m pytest backend\tests tests -v
 
-# Dashboard tests
-cd dashboard && npm test
+# Dashboard checks
+Set-Location dashboard
+npm run build
+npm run lint
 ```
 
 ---
@@ -241,24 +294,58 @@ HoneyTrap/
 
 ---
 
-## 🔐 Default Credentials
+## Demo accounts
 
-| Username | Password | Role |
-|----------|----------|------|
-| admin | honeytrap-admin | admin |
-| viewer | honeytrap-viewer | viewer |
+Demo seeding is disabled by default. The repository contains no demo passwords.
+To explicitly configure local demo accounts, use a PowerShell terminal from the
+repository root and supply private values interactively:
 
-**Change these immediately in production!**
+```powershell
+$env:DEMO_SEED_ENABLED = 'true'
+$env:DEMO_ADMIN_EMAIL = 'admin.local@example.com'
+$adminSecret = Read-Host 'Set local demo Admin password (12+ chars, letter and number)' -AsSecureString
+$env:DEMO_ADMIN_PASSWORD = [System.Net.NetworkCredential]::new('', $adminSecret).Password
+$env:DEMO_VIEWER_EMAIL = 'viewer.local@example.com'
+$viewerSecret = Read-Host 'Set local demo Viewer password (12+ chars, letter and number)' -AsSecureString
+$env:DEMO_VIEWER_PASSWORD = [System.Net.NetworkCredential]::new('', $viewerSecret).Password
+.\.venv\Scripts\python.exe -m backend.scripts.seed_demo_users
+Remove-Item Env:DEMO_SEED_ENABLED, Env:DEMO_ADMIN_EMAIL, Env:DEMO_ADMIN_PASSWORD, Env:DEMO_VIEWER_EMAIL, Env:DEMO_VIEWER_PASSWORD
+```
+
+The explicit seed command creates missing accounts with Argon2 hashes and skips
+existing accounts without re-enabling or changing them. Sign in using the email
+and password you configured. Keep these values local and do not reuse them.
+
+### Roles
+
+- **Admin**: full dashboard access, account management, service control, alert
+  acknowledgment, incident changes, and system settings.
+- **Viewer**: read-only dashboard statistics, events, alerts, incidents, threat
+  analysis, MITRE views, and reports. Backend dependencies reject user changes,
+  alert acknowledgment, service control, IP blocks, and incident mutations.
 
 ---
 
 ## 🛡️ Security Notes
 
-- All passwords hashed with Argon2id
-- JWT tokens with short expiry + refresh rotation
-- SQLite WAL mode + hash-chain for tamper-evident logs
+- Registered FastAPI user passwords are hashed with Argon2id
+- Honeypot event credentials are redacted before persistence
+- Short-lived access tokens held in memory; refresh tokens are HttpOnly cookies
+  with SameSite=Lax, CSRF double-submit validation, rotation, and revocation
+- Signup, login, refresh, and password change are rate limited
+- Legacy Flask SQLite logger uses WAL mode and an event hash chain
 - No external connections without explicit configuration
-- CSP headers, HSTS, secure cookies in production
+- FastAPI bearer tokens are required on protected API routes and WebSockets
+- No CSP, HSTS, or secure-cookie middleware is configured on the FastAPI app
+
+### Legacy Flask application
+
+`backend/app.py` is a separate legacy Flask implementation. FastAPI does not
+import it, but it can be started explicitly with `python -m backend.app`. It
+retains separate demo login behavior and a SQLite event logger. The logger
+redacts submitted passwords before writing events. Use the FastAPI commands
+above for the current dashboard MVP and do not run both applications against
+the same database.
 
 ---
 

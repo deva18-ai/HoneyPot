@@ -13,6 +13,7 @@ export function IPAnalysis() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [ipStats, setIpStats] = useState<IPStats[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [pagination, setPagination] = useState({ page: 1, page_size: 50, total: 0, total_pages: 0 });
   const [filters, setFilters] = useState({
     min_score: '',
@@ -26,19 +27,21 @@ export function IPAnalysis() {
 
   const fetchIPStats = async () => {
     setIsLoading(true);
+    setError(null);
     try {
       const params = {
         page: pagination.page,
         page_size: pagination.page_size,
-        min_score: filters.min_score || undefined,
+        min_score: filters.min_score ? Number(filters.min_score) : undefined,
         is_blocked: filters.is_blocked === 'all' ? undefined : filters.is_blocked === 'true',
         country: filters.country || undefined,
       };
       const response = await api.getIPStats(params);
       setIpStats(response.items);
       setPagination(prev => ({ ...prev, total: response.total, total_pages: response.total_pages }));
-    } catch (error) {
-      console.error('Failed to fetch IP stats:', error);
+    } catch (err) {
+      console.error('Failed to fetch IP stats:', err);
+      setError('Failed to load IP statistics.');
     } finally {
       setIsLoading(false);
     }
@@ -220,6 +223,12 @@ export function IPAnalysis() {
 
       <div className="card">
         <div className="card-body">
+          {error && (
+            <div className="mb-4 p-4 rounded-lg bg-danger-50 border border-danger-200 flex items-center justify-between text-danger-700">
+              <span className="text-sm">{error}</span>
+              <button onClick={fetchIPStats} className="btn-secondary text-xs">Retry</button>
+            </div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 mb-4">
             <div className="relative">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
@@ -347,22 +356,22 @@ export function IPAnalysis() {
 
           <div className="flex items-center justify-between mt-4">
             <p className="text-sm text-gray-500">
-              Showing {((pagination.page - 1) * pagination.page_size) + 1} to {Math.min(pagination.page * pagination.page_size, pagination.total)} of {pagination.total}
+              Showing {pagination.total === 0 ? 0 : ((pagination.page - 1) * pagination.page_size) + 1} to {Math.min(pagination.page * pagination.page_size, pagination.total)} of {pagination.total}
             </p>
             <div className="flex items-center gap-2">
               <button
                 onClick={() => setPagination(prev => ({ ...prev, page: prev.page - 1 }))}
-                disabled={pagination.page === 1 || isLoading}
+                disabled={pagination.page <= 1 || isLoading}
                 className="btn-secondary"
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
               <span className="px-3 text-sm text-gray-600">
-                Page {pagination.page} of {pagination.total_pages}
+                Page {pagination.total_pages === 0 ? 0 : pagination.page} of {pagination.total_pages}
               </span>
               <button
                 onClick={() => setPagination(prev => ({ ...prev, page: prev.page + 1 }))}
-                disabled={pagination.page === pagination.total_pages || isLoading}
+                disabled={pagination.page >= pagination.total_pages || isLoading}
                 className="btn-secondary"
               >
                 <ChevronRight className="w-4 h-4" />

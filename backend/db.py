@@ -75,19 +75,7 @@ def init_db():
             triggered_at TEXT
         );
 
-        CREATE TABLE IF NOT EXISTS users (
-            username TEXT PRIMARY KEY,
-            password TEXT NOT NULL,
-            role TEXT NOT NULL
-        );
         """)
-        db.executemany(
-            "INSERT OR IGNORE INTO users(username,password,role) VALUES(?,?,?)",
-            [
-                ("admin", "honeytrap-admin", "admin"),
-                ("viewer", "honeytrap-viewer", "viewer"),
-            ],
-        )
         tokens = [
             ("demo_api_key", "HT-DEMO-API-7F3A-LOCAL"),
             ("decoy_password", "HT-DECOY-PASS-92B1"),

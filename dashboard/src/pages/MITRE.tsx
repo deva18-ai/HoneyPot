@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { api } from '../services/api';
 import { 
-  Search, ChevronRight, Shield, Target, 
+  Search, ChevronLeft, ChevronRight, Shield, Target,
   Loader2, ChevronUp, ChevronDown, Eye
 } from 'lucide-react';
 import { cn, formatRelativeTime } from '../utils/helpers';
@@ -30,6 +30,7 @@ export function MITRE() {
   const [coverage, setCoverage] = useState<any>(null);
   const [tactics, setTactics] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [pagination, setPagination] = useState({ page: 1, page_size: 50, total: 0, total_pages: 0 });
   const [filters, setFilters] = useState({
     tactic: '',
@@ -42,6 +43,7 @@ export function MITRE() {
 
   const fetchData = async () => {
     setIsLoading(true);
+    setError(null);
     try {
       const [techniquesResponse, matrixData, coverageData, tacticsData] = await Promise.all([
         api.getMitreTechniques({
@@ -60,8 +62,9 @@ export function MITRE() {
       setCoverage(coverageData);
       setTactics(tacticsData.tactics || []);
       setPagination(prev => ({ ...prev, total: techniquesResponse.total, total_pages: techniquesResponse.total_pages }));
-    } catch (error) {
-      console.error('Failed to fetch MITRE data:', error);
+    } catch (err) {
+      console.error('Failed to fetch MITRE data:', err);
+      setError('Failed to load MITRE ATT&CK data.');
     } finally {
       setIsLoading(false);
     }
@@ -95,15 +98,35 @@ export function MITRE() {
     'Impact': 'bg-rose-100 text-rose-700',
   };
 
+  const renderTabs = () => (
+    <div className="flex items-center gap-1 bg-gray-100 p-1 rounded-lg">
+      {(['matrix', 'list', 'coverage'] as const).map((tab) => (
+        <button
+          key={tab}
+          onClick={() => setActiveTab(tab)}
+          className={cn(
+            'px-3 py-1.5 text-sm font-medium rounded-md transition-colors capitalize',
+            activeTab === tab
+              ? 'bg-white text-gray-900 shadow-sm'
+              : 'text-gray-600 hover:text-gray-900'
+          )}
+        >
+          {tab}
+        </button>
+      ))}
+    </div>
+  );
+
   if (activeTab === 'matrix') {
     return (
       <div className="space-y-6">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
             <h1 className="text-2xl font-bold text-gray-900">MITRE ATT&CK Matrix</h1>
             <p className="text-gray-500">Tactics, techniques, and procedures mapped to detections</p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-3">
+            {renderTabs()}
             <select
               value={filters.tactic}
               onChange={(e) => setFilters(prev => ({ ...prev, tactic: e.target.value }))}
@@ -114,6 +137,12 @@ export function MITRE() {
             </select>
           </div>
         </div>
+        {error && (
+          <div className="p-4 rounded-lg bg-danger-50 border border-danger-200 flex items-center justify-between text-danger-700">
+            <span className="text-sm">{error}</span>
+            <button onClick={fetchData} className="btn-secondary text-xs">Retry</button>
+          </div>
+        )}
 
         <div className="card">
           <div className="card-body overflow-x-auto">
@@ -174,7 +203,14 @@ export function MITRE() {
             <h1 className="text-2xl font-bold text-gray-900">Techniques List</h1>
             <p className="text-gray-500">Browse and search all MITRE ATT&CK techniques</p>
           </div>
+          {renderTabs()}
         </div>
+        {error && (
+          <div className="p-4 rounded-lg bg-danger-50 border border-danger-200 flex items-center justify-between text-danger-700">
+            <span className="text-sm">{error}</span>
+            <button onClick={fetchData} className="btn-secondary text-xs">Retry</button>
+          </div>
+        )}
 
         <div className="card">
           <div className="card-body">
@@ -278,22 +314,22 @@ export function MITRE() {
 
             <div className="flex items-center justify-between mt-4">
               <p className="text-sm text-gray-500">
-                Showing {((pagination.page - 1) * pagination.page_size) + 1} to {Math.min(pagination.page * pagination.page_size, pagination.total)} of {pagination.total}
+                Showing {pagination.total === 0 ? 0 : ((pagination.page - 1) * pagination.page_size) + 1} to {Math.min(pagination.page * pagination.page_size, pagination.total)} of {pagination.total}
               </p>
               <div className="flex items-center gap-2">
                 <button
                   onClick={() => setPagination(prev => ({ ...prev, page: prev.page - 1 }))}
-                  disabled={pagination.page === 1 || isLoading}
+                  disabled={pagination.page <= 1 || isLoading}
                   className="btn-secondary"
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
                 <span className="px-3 text-sm text-gray-600">
-                  Page {pagination.page} of {pagination.total_pages}
+                  Page {pagination.total_pages === 0 ? 0 : pagination.page} of {pagination.total_pages}
                 </span>
                 <button
                   onClick={() => setPagination(prev => ({ ...prev, page: prev.page + 1 }))}
-                  disabled={pagination.page === pagination.total_pages || isLoading}
+                  disabled={pagination.page >= pagination.total_pages || isLoading}
                   className="btn-secondary"
                 >
                   <ChevronRight className="w-4 h-4" />
@@ -308,12 +344,19 @@ export function MITRE() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">MITRE ATT&CK Coverage</h1>
           <p className="text-gray-500">Detection coverage analysis against MITRE ATT&CK framework</p>
         </div>
+        {renderTabs()}
       </div>
+      {error && (
+        <div className="p-4 rounded-lg bg-danger-50 border border-danger-200 flex items-center justify-between text-danger-700">
+          <span className="text-sm">{error}</span>
+          <button onClick={fetchData} className="btn-secondary text-xs">Retry</button>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
         <div className="card">

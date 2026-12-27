@@ -131,7 +131,11 @@ class PersistenceStage(DetectionStage):
                 service=context.event_data.get("service", ""),
                 event_type=context.event_data.get("event_type", ""),
                 username=context.event_data.get("username"),
-                password=context.event_data.get("password"),
+                password=(
+                    "***REDACTED***"
+                    if context.event_data.get("password")
+                    else None
+                ),
                 request_path=context.event_data.get("request_path"),
                 payload=context.event_data.get("payload"),
                 result=context.event_data.get("result"),

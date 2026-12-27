@@ -16,6 +16,7 @@ export function Incidents() {
   const navigate = useNavigate();
   const [incidents, setIncidents] = useState<Incident[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [pagination, setPagination] = useState({ page: 1, page_size: 20, total: 0, total_pages: 0 });
   const [filters, setFilters] = useState({
     status: 'all',
@@ -31,6 +32,7 @@ export function Incidents() {
 
   const fetchIncidents = async () => {
     setIsLoading(true);
+    setError(null);
     try {
       const params = {
         page: pagination.page,
@@ -45,8 +47,9 @@ export function Incidents() {
       const response = await api.getIncidents(params);
       setIncidents(response.items);
       setPagination(prev => ({ ...prev, total: response.total, total_pages: response.total_pages }));
-    } catch (error) {
-      console.error('Failed to fetch incidents:', error);
+    } catch (err) {
+      console.error('Failed to fetch incidents:', err);
+      setError('Failed to load incidents.');
     } finally {
       setIsLoading(false);
     }
@@ -115,6 +118,12 @@ export function Incidents() {
 
       <div className="card">
         <div className="card-body">
+          {error && (
+            <div className="mb-4 p-4 rounded-lg bg-danger-50 border border-danger-200 flex items-center justify-between text-danger-700">
+              <span className="text-sm">{error}</span>
+              <button onClick={fetchIncidents} className="btn-secondary text-xs">Retry</button>
+            </div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 mb-4">
             <div className="relative">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
@@ -266,22 +275,22 @@ export function Incidents() {
 
           <div className="flex items-center justify-between mt-4">
             <p className="text-sm text-gray-500">
-              Showing {((pagination.page - 1) * pagination.page_size) + 1} to {Math.min(pagination.page * pagination.page_size, pagination.total)} of {pagination.total}
+              Showing {pagination.total === 0 ? 0 : ((pagination.page - 1) * pagination.page_size) + 1} to {Math.min(pagination.page * pagination.page_size, pagination.total)} of {pagination.total}
             </p>
             <div className="flex items-center gap-2">
               <button
                 onClick={() => setPagination(prev => ({ ...prev, page: prev.page - 1 }))}
-                disabled={pagination.page === 1 || isLoading}
+                disabled={pagination.page <= 1 || isLoading}
                 className="btn-secondary"
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
               <span className="px-3 text-sm text-gray-600">
-                Page {pagination.page} of {pagination.total_pages}
+                Page {pagination.total_pages === 0 ? 0 : pagination.page} of {pagination.total_pages}
               </span>
               <button
                 onClick={() => setPagination(prev => ({ ...prev, page: prev.page + 1 }))}
-                disabled={pagination.page === pagination.total_pages || isLoading}
+                disabled={pagination.page >= pagination.total_pages || isLoading}
                 className="btn-secondary"
               >
                 <ChevronRight className="w-4 h-4" />

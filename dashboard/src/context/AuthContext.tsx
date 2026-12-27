@@ -6,7 +6,9 @@ interface AuthContextType {
   user: User | null;
   isLoading: boolean;
   login: (username: string, password: string) => Promise<void>;
+  register: (fullName: string, email: string, password: string, termsAccepted: boolean) => Promise<void>;
   logout: () => Promise<void>;
+  replaceUser: (user: User) => void;
   isAuthenticated: boolean;
 }
 
@@ -15,20 +17,18 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-
   useEffect(() => {
     const initAuth = async () => {
       api.loadTokens();
-      
-      if (api.isAuthenticated()) {
-        try {
-          const userData = await api.getCurrentUser();
-          setUser(userData);
-        } catch {
-          api.clearTokens();
-        }
+      try {
+        await api.refreshAccessToken();
+        setUser(await api.getCurrentUser());
+      } catch {
+        api.clearTokens();
+        setUser(null);
+      } finally {
+        setIsLoading(false);
       }
-      setIsLoading(false);
     };
 
     initAuth();
@@ -40,8 +40,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(userData);
   };
 
+  const register = async (fullName: string, email: string, password: string, termsAccepted: boolean) => {
+    await api.register(fullName, email, password, termsAccepted);
+  };
+
   const logout = async () => {
-    await api.logout();
+    try {
+      await api.logout();
+    } catch {
+      // Ignore logout errors
+    }
     setUser(null);
   };
 
@@ -50,7 +58,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       user,
       isLoading,
       login,
+      register,
       logout,
+      replaceUser: setUser,
       isAuthenticated: !!user,
     }}>
       {children}

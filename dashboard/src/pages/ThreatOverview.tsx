@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { api } from '../services/api';
 import { 
   Shield, AlertTriangle, Users, Activity, Zap, 
@@ -37,17 +38,54 @@ const KPI_CARDS = [
 ];
 
 export function ThreatOverview() {
+  const navigate = useNavigate();
   const [overview, setOverview] = useState<ThreatOverview | null>(null);
+  const [attackTrend, setAttackTrend] = useState<{ timestamp: string; count: number; high_severity: number }[]>([]);
+  const [serviceStatuses, setServiceStatuses] = useState<Array<{ name: string; port: number; status: 'active' | 'inactive'; events: number }>>([
+    { name: 'SSH', port: 2222, status: 'inactive', events: 0 },
+    { name: 'FTP', port: 2121, status: 'inactive', events: 0 },
+    { name: 'Telnet', port: 2323, status: 'inactive', events: 0 },
+    { name: 'Database', port: 9090, status: 'inactive', events: 0 },
+    { name: 'HTTP Honeypot', port: 8081, status: 'inactive', events: 0 },
+  ]);
   const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [timeRange, setTimeRange] = useState(24);
   const [refreshing, setRefreshing] = useState(false);
 
   const fetchData = async () => {
+    setError(null);
     try {
-      const data = await api.getThreatOverview(timeRange);
+      const [data, statsData, liveStatus, sessionStats] = await Promise.all([
+        api.getThreatOverview(timeRange),
+        api.getDashboardStats(timeRange),
+        api.getServiceStatus().catch(() => ({ items: [] })),
+        api.getSessionStats(timeRange).catch(() => ({ by_service: {} })),
+      ]);
       setOverview(data);
-    } catch (error) {
-      console.error('Failed to fetch threat overview:', error);
+      setAttackTrend(statsData.attack_trend || []);
+
+      const baseServices: Array<{ name: string; port: number; status: 'active' | 'inactive'; events: number }> = [
+        { name: 'SSH', port: 2222, status: 'inactive', events: 0 },
+        { name: 'FTP', port: 2121, status: 'inactive', events: 0 },
+        { name: 'Telnet', port: 2323, status: 'inactive', events: 0 },
+        { name: 'Database', port: 9090, status: 'inactive', events: 0 },
+        { name: 'HTTP Honeypot', port: 8081, status: 'inactive', events: 0 },
+      ];
+      liveStatus.items?.forEach((live) => {
+        const svc = baseServices.find((s) => s.name === live.name);
+        if (svc) svc.status = live.status;
+      });
+      if (sessionStats?.by_service) {
+        baseServices.forEach((s) => {
+          const key = s.name === 'Database' ? 'DB' : s.name === 'HTTP Honeypot' ? 'HTTP' : s.name.toUpperCase();
+          s.events = sessionStats.by_service[key] ?? sessionStats.by_service[s.name] ?? 0;
+        });
+      }
+      setServiceStatuses(baseServices);
+    } catch (err) {
+      console.error('Failed to fetch threat overview:', err);
+      setError('Failed to load threat overview data.');
     } finally {
       setIsLoading(false);
       setRefreshing(false);
@@ -75,6 +113,14 @@ export function ThreatOverview() {
     },
   };
 
+  if (isLoading) {
+    return (
+      <div className="flex items-center justify-center h-64">
+        <Loader2 className="w-8 h-8 animate-spin text-primary-600" />
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
@@ -100,6 +146,13 @@ export function ThreatOverview() {
         </div>
       </div>
 
+      {error && (
+        <div className="p-4 rounded-lg bg-danger-50 border border-danger-200 flex items-center justify-between text-danger-700">
+          <span className="text-sm">{error}</span>
+          <button onClick={handleRefresh} className="btn-secondary text-xs">Retry</button>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
         {KPI_CARDS.map((card) => (
           <div key={card.key} className="card">
@@ -108,7 +161,7 @@ export function ThreatOverview() {
                 <div>
                   <p className="text-sm text-gray-500">{card.name}</p>
                   <p className="text-3xl font-bold text-gray-900 mt-1">
-                    {overview?.kpis[card.key as keyof typeof overview.kpis] || 0}
+                    {String(overview?.kpis[card.key as keyof typeof overview.kpis] ?? 0)}
                   </p>
                   <p className="text-xs text-gray-500 mt-1">{card.description}</p>
                 </div>
@@ -128,14 +181,14 @@ export function ThreatOverview() {
           </div>
           <div className="card-body">
             <div className="h-80">
-              {overview && (
+              {attackTrend.length > 0 ? (
                 <Line
                   data={{
-                    labels: overview.kpis.attack_trend?.map((d: any) => new Date(d.timestamp).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })) || [],
+                    labels: attackTrend.map((d) => new Date(d.timestamp).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })),
                     datasets: [
                       {
                         label: 'Total Events',
-                        data: overview.kpis.attack_trend?.map((d: any) => d.count) || [],
+                        data: attackTrend.map((d) => d.count),
                         borderColor: '#3b82f6',
                         backgroundColor: 'rgba(59, 130, 246, 0.1)',
                         fill: true,
@@ -145,7 +198,7 @@ export function ThreatOverview() {
                       },
                       {
                         label: 'High Severity',
-                        data: overview.kpis.attack_trend?.map((d: any) => d.high_severity) || [],
+                        data: attackTrend.map((d) => d.high_severity),
                         borderColor: '#ef4444',
                         backgroundColor: 'rgba(239, 68, 68, 0.1)',
                         fill: true,
@@ -157,6 +210,10 @@ export function ThreatOverview() {
                   }}
                   options={chartOptions}
                 />
+              ) : (
+                <div className="h-full flex items-center justify-center text-gray-400">
+                  No data available for selected time range
+                </div>
               )}
             </div>
           </div>
@@ -204,7 +261,7 @@ export function ThreatOverview() {
         <div className="card">
           <div className="card-header flex items-center justify-between">
             <h2 className="text-lg font-semibold text-gray-900">Top Attackers</h2>
-            <button className="btn-ghost text-sm">
+            <button onClick={() => navigate('/ip-analysis')} className="btn-ghost text-sm">
               View All
               <ChevronRight className="w-4 h-4 ml-1" />
             </button>
@@ -254,7 +311,7 @@ export function ThreatOverview() {
         <div className="card">
           <div className="card-header flex items-center justify-between">
             <h2 className="text-lg font-semibold text-gray-900">Recent Incidents</h2>
-            <button className="btn-ghost text-sm">
+            <button onClick={() => navigate('/incidents')} className="btn-ghost text-sm">
               View All
               <ChevronRight className="w-4 h-4 ml-1" />
             </button>
@@ -299,13 +356,7 @@ export function ThreatOverview() {
         </div>
         <div className="card-body">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-            {[
-              { name: 'SSH', port: 2222, status: 'active', events: overview?.kpis?.total_events || 0 },
-              { name: 'FTP', port: 2121, status: 'active', events: 0 },
-              { name: 'Telnet', port: 2323, status: 'active', events: 0 },
-              { name: 'Database', port: 9090, status: 'active', events: 0 },
-              { name: 'HTTP', port: 8081, status: 'inactive', events: 0 },
-            ].map((svc, i) => (
+            {serviceStatuses.map((svc, i) => (
               <div key={i} className={cn('p-4 rounded-lg border transition-colors', 
                 svc.status === 'active' ? 'border-success-200 bg-success-50' : 'border-gray-200 bg-gray-50'
               )}>

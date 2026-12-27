@@ -1,6 +1,7 @@
 export interface User {
   id: number;
   username: string;
+  full_name: string;
   email?: string;
   role: 'admin' | 'analyst' | 'viewer';
   is_active: boolean;
@@ -10,7 +11,6 @@ export interface User {
 
 export interface Token {
   access_token: string;
-  refresh_token: string;
   token_type: string;
 }
 
@@ -182,6 +182,7 @@ export interface ThreatOverview {
     critical_incidents: number;
     alerts_generated: number;
     honeypot_services_active: number;
+    attack_trend?: { timestamp: string; count: number; high_severity: number }[];
   };
   top_attackers: { ip: string; event_count: number; max_threat_score: number }[];
   attack_distribution: Record<string, number>;

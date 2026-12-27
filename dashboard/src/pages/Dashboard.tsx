@@ -28,10 +28,10 @@ ChartJS.register(
 );
 
 const STAT_CARDS = [
-  { name: 'Total Events', key: 'total_events', icon: Activity, color: 'bg-primary-500', trend: '+12%' },
-  { name: 'High Severity', key: 'high_severity', icon: AlertTriangle, color: 'bg-danger-500', trend: '+5%' },
-  { name: 'Alerts', key: 'alerts', icon: Zap, color: 'bg-warning-500', trend: '+8%' },
-  { name: 'Unique IPs', key: 'unique_ips', icon: Users, color: 'bg-success-500', trend: '+3%' },
+  { name: 'Total Events', key: 'total_events', icon: Activity, color: 'bg-primary-500' },
+  { name: 'High Severity', key: 'high_severity_events', icon: AlertTriangle, color: 'bg-danger-500' },
+  { name: 'Alerts', key: 'alerts_generated', icon: Zap, color: 'bg-warning-500' },
+  { name: 'Unique IPs', key: 'unique_ips', icon: Users, color: 'bg-success-500' },
 ];
 
 const RISK_CARDS = [
@@ -46,10 +46,12 @@ export function Dashboard() {
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [threatOverview, setThreatOverview] = useState<ThreatOverview | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [timeRange, setTimeRange] = useState(24);
   const [refreshing, setRefreshing] = useState(false);
 
   const fetchData = async () => {
+    setError(null);
     try {
       const [statsData, threatData] = await Promise.all([
         api.getDashboardStats(timeRange),
@@ -57,8 +59,9 @@ export function Dashboard() {
       ]);
       setStats(statsData);
       setThreatOverview(threatData);
-    } catch (error) {
-      console.error('Failed to fetch dashboard data:', error);
+    } catch (err) {
+      console.error('Failed to fetch dashboard data:', err);
+      setError('Failed to load dashboard data. Please check backend connectivity.');
     } finally {
       setIsLoading(false);
     }
@@ -138,6 +141,13 @@ export function Dashboard() {
         </div>
       </div>
 
+      {error && (
+        <div className="p-4 rounded-lg bg-danger-50 border border-danger-200 flex items-center justify-between text-danger-700">
+          <span className="text-sm">{error}</span>
+          <button onClick={handleRefresh} className="btn-secondary text-xs">Retry</button>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {STAT_CARDS.map((card) => (
           <div key={card.key} className="card">
@@ -146,14 +156,13 @@ export function Dashboard() {
                 <div>
                   <p className="text-sm text-gray-500">{card.name}</p>
                   <p className="text-3xl font-bold text-gray-900 mt-1">
-                    {threatOverview?.kpis[card.key as keyof typeof threatOverview.kpis] || stats?.[card.key as keyof typeof stats] || 0}
+                    {String(threatOverview?.kpis[card.key as keyof typeof threatOverview.kpis] ?? stats?.[card.key as keyof typeof stats] ?? 0)}
                   </p>
                 </div>
                 <div className={cn('w-12 h-12 rounded-xl flex items-center justify-center', card.color)}>
                   <card.icon className="w-6 h-6 text-white" />
                 </div>
               </div>
-              <p className="mt-3 text-xs text-success-600">{card.trend} vs last period</p>
             </div>
           </div>
         ))}
@@ -167,7 +176,7 @@ export function Dashboard() {
                 <div>
                   <p className="text-sm text-gray-500">{card.level} Incidents</p>
                   <p className="text-3xl font-bold text-gray-900 mt-1">
-                    {stats?.[card.key as keyof typeof stats] || 0}
+                    {String(stats?.[card.key as keyof typeof stats] ?? 0)}
                   </p>
                 </div>
                 <div className={cn('w-12 h-12 rounded-xl flex items-center justify-center', `bg-${card.color}-100`)}>
@@ -372,13 +381,13 @@ export function Dashboard() {
                     <td className="font-medium text-gray-600">{hour.toString().padStart(2, '0')}:00</td>
                     {services.map(s => (
                       <td key={s} className="text-center">
-                        {row?.[s] > 0 ? (
+                        {(row?.[s] ?? 0) > 0 ? (
                           <span className={cn('inline-block px-2 py-0.5 rounded text-xs',
-                            row[s] > 10 && 'bg-danger-100 text-danger-700',
-                            row[s] > 5 && row[s] <= 10 && 'bg-warning-100 text-warning-700',
-                            row[s] <= 5 && 'bg-gray-100 text-gray-700'
+                            (row?.[s] ?? 0) > 10 && 'bg-danger-100 text-danger-700',
+                            (row?.[s] ?? 0) > 5 && (row?.[s] ?? 0) <= 10 && 'bg-warning-100 text-warning-700',
+                            (row?.[s] ?? 0) <= 5 && 'bg-gray-100 text-gray-700'
                           )}>
-                            {row[s]}
+                            {row?.[s] ?? 0}
                           </span>
                         ) : '-'}
                       </td>

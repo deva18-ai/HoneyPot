@@ -1,6 +1,7 @@
 import hashlib
 import json
 import threading
+from datetime import datetime, timezone
 
 from detector.engine import analyze_event
 
@@ -38,13 +39,29 @@ def log_event(
     fingerprint=None,
     country=None,
 ):
+    # Check password against honeytokens BEFORE redacting
+    # This triggers HONEYTOKEN_TRIGGERED alert if a decoy password is presented
+    honeytoken_match = None
+    if password:
+        with connect() as db:
+            text = str(password).strip()
+            if text:
+                token = db.execute(
+                    "SELECT * FROM honeytokens WHERE secret_value=?", (text,)
+                ).fetchone()
+                if token:
+                    honeytoken_match = token
+
+    # Redact password - never store raw credentials
+    safe_password = "***REDACTED***" if password else None
+
     base = {
         "timestamp": utc_now(),
         "source_ip": source_ip,
         "service": service,
         "event_type": event_type,
         "username": username,
-        "password": password,
+        "password": safe_password,
         "request_path": request_path,
         "payload": payload,
         "result": result,
@@ -52,7 +69,9 @@ def log_event(
         "fingerprint": fingerprint,
         "country": country,
     }
+
     decision = analyze_event(base)
+
     with _LOCK, connect() as db:
         prev = _last_hash(db)
         event_hash = _hash(prev, {**base, **decision})
@@ -70,7 +89,7 @@ def log_event(
                 service,
                 event_type,
                 username,
-                password,
+                safe_password,
                 request_path,
                 payload,
                 result,
@@ -138,37 +157,30 @@ def log_event(
                 ),
             )
 
-        for alert in decision["alerts"]:
-            db.execute(
-                "INSERT INTO alerts(event_id,alert_type,message,created_at) VALUES(?,?,?,?)",
-                (event_id, alert["type"], alert["message"], base["timestamp"]),
-            )
-
         # Honeytoken trigger detection
-        text = " ".join(
-            str(base.get(k) or "")
-            for k in ("payload", "password", "request_path", "username")
-        )
-        token = db.execute(
-            "SELECT * FROM honeytokens WHERE secret_value=?", (text,)
-        ).fetchone()
-        if token:
+        if honeytoken_match:
             db.execute(
                 "UPDATE honeytokens SET triggered_at=? WHERE id=?",
-                (base["timestamp"], token["id"]),
+                (utc_now(), honeytoken_match["id"]),
             )
             db.execute(
                 "INSERT INTO alerts(event_id,alert_type,message,created_at) VALUES(?,?,?,?)",
                 (
                     event_id,
                     "HONEYTOKEN_TRIGGERED",
-                    f"Honeytoken '{token['token_name']}' was presented by {source_ip}",
-                    base["timestamp"],
+                    f"Honeytoken '{honeytoken_match['token_name']}' was presented by {source_ip}",
+                    utc_now(),
                 ),
             )
             db.execute(
                 "UPDATE events SET severity='HIGH',threat_score=100 WHERE id=?",
                 (event_id,),
+            )
+
+        for alert in decision["alerts"]:
+            db.execute(
+                "INSERT INTO alerts(event_id,alert_type,message,created_at) VALUES(?,?,?,?)",
+                (event_id, alert["type"], alert["message"], utc_now()),
             )
 
         db.commit()

@@ -43,3 +43,4 @@ requests>=2.31,<3
 slowapi
 asyncpg
 email-validator
+psutil>=5.9,<6

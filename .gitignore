@@ -2,6 +2,8 @@ __pycache__/
 *.py[cod]
 .venv/
 venv/
+dashboard/node_modules/
+backend/dashboard/
 .env
 data/*.db
 logs/*.log

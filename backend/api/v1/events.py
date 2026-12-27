@@ -5,7 +5,7 @@ from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from backend.api.deps import get_current_active_user
+from backend.api.deps import get_current_active_user, require_admin
 from backend.db.session import get_db
 from backend.models import Event, User
 from backend.schemas import (
@@ -203,7 +203,7 @@ async def get_event_trend(
 async def create_event(
     event_data: EventCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_admin),
 ):
     event = Event(**event_data.model_dump())
     db.add(event)

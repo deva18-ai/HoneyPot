@@ -18,18 +18,24 @@ class ConnectionManager:
         self._lock = asyncio.Lock()
 
     async def connect(
-        self, websocket: WebSocket, channel: str = "event", token: str | None = None
+        self,
+        websocket: WebSocket,
+        channel: str = "event",
+        token: str | None = None,
+        subprotocol: str | None = None,
     ):
-        # Validate token if provided
-        if token:
-            user = await self._validate_token(token)
-            if not user:
-                raise WebSocketException(
-                    code=status.WS_1008_POLICY_VIOLATION, reason="Invalid token"
-                )
-            websocket.state.user = user
+        if not token:
+            raise WebSocketException(
+                code=status.WS_1008_POLICY_VIOLATION, reason="Authentication required"
+            )
+        user = await self._validate_token(token)
+        if not user:
+            raise WebSocketException(
+                code=status.WS_1008_POLICY_VIOLATION, reason="Invalid token"
+            )
+        websocket.state.user = user
 
-        await websocket.accept()
+        await websocket.accept(subprotocol=subprotocol)
         async with self._lock:
             if channel not in self.active_connections:
                 self.active_connections[channel] = set()

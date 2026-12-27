@@ -15,15 +15,20 @@ FTP_PORT = int(os.getenv("FTP_PORT", "2121"))
 TELNET_PORT = int(os.getenv("TELNET_PORT", "2323"))
 DB_PORT = int(os.getenv("DB_PORT", "9090"))
 
+# Legacy Flask demo login is opt-in and does not persist these values.
+DEMO_USERS = {
+    username: {"password": password, "role": role}
+    for username, password, role in (
+        ("admin", os.getenv("LEGACY_DEMO_ADMIN_PASSWORD", ""), "admin"),
+        ("viewer", os.getenv("LEGACY_DEMO_VIEWER_PASSWORD", ""), "viewer"),
+    )
+    if password
+}
+
 BRUTE_FORCE_THRESHOLD = int(os.getenv("BRUTE_FORCE_THRESHOLD", "5"))
 BRUTE_FORCE_WINDOW = int(os.getenv("BRUTE_FORCE_WINDOW", "60"))
 SCAN_SERVICE_THRESHOLD = int(os.getenv("SCAN_SERVICE_THRESHOLD", "3"))
 SCAN_WINDOW = int(os.getenv("SCAN_WINDOW", "30"))
-
-DEMO_USERS = {
-    "admin": {"password": "honeytrap-admin", "role": "admin"},
-    "viewer": {"password": "honeytrap-viewer", "role": "viewer"},
-}
 
 for path in (DATA_DIR, LOG_DIR, REPORT_DIR):
     path.mkdir(parents=True, exist_ok=True)

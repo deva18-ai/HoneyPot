@@ -13,7 +13,7 @@ interface WebSocketContextType {
 
 const WebSocketContext = createContext<WebSocketContextType | undefined>(undefined);
 
-const WS_BASE_URL = 'ws://127.0.0.1:8080';
+const WS_BASE_URL = `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.hostname}:8080`;
 
 export function WebSocketProvider({ children }: { children: ReactNode }) {
   const [lastEvent, setLastEvent] = useState<Event | null>(null);
@@ -24,10 +24,11 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
   
   const eventWsRef = useRef<WebSocket | null>(null);
   const alertWsRef = useRef<WebSocket | null>(null);
-  const reconnectTimeoutRef = useRef<NodeJS.Timeout>();
+  const reconnectTimeoutRef = useRef<ReturnType<typeof setTimeout>>();
 
   const connect = (channel: 'event' | 'alert') => {
     const wsRef = channel === 'event' ? eventWsRef : alertWsRef;
+    const token = localStorage.getItem('access_token');
     const url = `${WS_BASE_URL}/ws/${channel}s`;
     
     if (wsRef.current?.readyState === WebSocket.OPEN) {
@@ -36,7 +37,8 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
     
     setConnectionStatus('connecting');
     
-    const ws = new WebSocket(url);
+    const protocols = token ? ['honeytrap', `bearer.${token}`] : ['honeytrap'];
+    const ws = new WebSocket(url, protocols);
     wsRef.current = ws;
     
     ws.onopen = () => {

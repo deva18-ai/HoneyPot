@@ -21,26 +21,35 @@ export function Services() {
   const [services, setServices] = useState<ServiceStatus[]>([]);
   const [stats, setStats] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   const fetchData = async () => {
     setIsLoading(true);
+    setError(null);
     try {
-      const [sessionStats] = await Promise.all([
+      const [sessionStats, liveStatus] = await Promise.all([
         api.getSessionStats(24),
+        api.getServiceStatus(),
       ]);
       setStats(sessionStats);
       
       const serviceList: ServiceStatus[] = [
-        { name: 'SSH', port: 2222, status: 'active', events_24h: 0, alerts_24h: 0, connections: 0 },
-        { name: 'FTP', port: 2121, status: 'active', events_24h: 0, alerts_24h: 0, connections: 0 },
-        { name: 'Telnet', port: 2323, status: 'active', events_24h: 0, alerts_24h: 0, connections: 0 },
-        { name: 'Database', port: 9090, status: 'active', events_24h: 0, alerts_24h: 0, connections: 0 },
+        { name: 'SSH', port: 2222, status: 'inactive', events_24h: 0, alerts_24h: 0, connections: 0 },
+        { name: 'FTP', port: 2121, status: 'inactive', events_24h: 0, alerts_24h: 0, connections: 0 },
+        { name: 'Telnet', port: 2323, status: 'inactive', events_24h: 0, alerts_24h: 0, connections: 0 },
+        { name: 'Database', port: 9090, status: 'inactive', events_24h: 0, alerts_24h: 0, connections: 0 },
         { name: 'HTTP Honeypot', port: 8081, status: 'inactive', events_24h: 0, alerts_24h: 0, connections: 0 },
       ];
+
+      liveStatus.items.forEach((live) => {
+        const service = serviceList.find((item) => item.name === live.name);
+        if (service) service.status = live.status;
+      });
       
       if (sessionStats?.by_service) {
         serviceList.forEach(s => {
-          const stat = sessionStats.by_service[s.name.toUpperCase()] || sessionStats.by_service[s.name];
+          const key = s.name === 'Database' ? 'DB' : s.name === 'HTTP Honeypot' ? 'HTTP' : s.name.toUpperCase();
+          const stat = sessionStats.by_service[key] || sessionStats.by_service[s.name];
           if (stat) {
             s.events_24h = stat;
           }
@@ -48,8 +57,9 @@ export function Services() {
       }
       
       setServices(serviceList);
-    } catch (error) {
-      console.error('Failed to fetch services:', error);
+    } catch (err) {
+      console.error('Failed to fetch services:', err);
+      setError('Failed to fetch service status.');
     } finally {
       setIsLoading(false);
     }
@@ -62,8 +72,34 @@ export function Services() {
   }, []);
 
   const toggleService = async (service: ServiceStatus) => {
-    // Would call API to toggle service
-    console.log('Toggle service:', service.name, service.status);
+    if (service.name === 'HTTP Honeypot') {
+      setError('The HTTP honeypot is not implemented by the local agent.');
+      return;
+    }
+    try {
+      setError(null);
+      const serviceName = service.name === 'Database' ? 'database' : service.name.toLowerCase();
+      await api.controlService(serviceName, service.status === 'active' ? 'stop' : 'start');
+      await fetchData();
+    } catch (err: any) {
+      setError(err.response?.data?.detail || 'Unable to control the honeypot service.');
+    }
+  };
+
+  if (isLoading) {
+    return (
+      <div className="flex items-center justify-center h-64">
+        <Loader2 className="w-8 h-8 animate-spin text-primary-600" />
+      </div>
+    );
+  }
+
+  const banners: Record<string, string> = {
+    'SSH': 'SSH-2.0-OpenSSH_8.9-HoneyTrap',
+    'FTP': '220 HoneyTrap FTP Service',
+    'Telnet': 'Welcome to HoneyTrap Telnet',
+    'Database': 'PostgreSQL 15.2 HoneyTrap Database',
+    'HTTP Honeypot': 'Custom HTTP responses',
   };
 
   return (
@@ -74,6 +110,13 @@ export function Services() {
           <p className="text-gray-500">Manage and monitor honeypot services</p>
         </div>
       </div>
+
+      {error && (
+        <div className="p-4 rounded-lg bg-danger-50 border border-danger-200 flex items-center justify-between text-danger-700">
+          <span className="text-sm">{error}</span>
+          <button onClick={fetchData} className="btn-secondary text-xs">Retry</button>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {services.map((service, index) => (
@@ -93,8 +136,11 @@ export function Services() {
                 </div>
                 <button
                   onClick={() => toggleService(service)}
+                  disabled={service.name === 'HTTP Honeypot'}
+                  aria-label={`${service.status === 'active' ? 'Stop' : 'Start'} ${service.name}`}
                   className={cn('relative w-12 h-7 rounded-full transition-colors',
-                    service.status === 'active' ? 'bg-success-500' : 'bg-gray-300'
+                    service.status === 'active' ? 'bg-success-500' : 'bg-gray-300',
+                    service.name === 'HTTP Honeypot' && 'opacity-40 cursor-not-allowed'
                   )}
                   role="switch"
                   aria-checked={service.status === 'active'}
@@ -167,18 +213,12 @@ export function Services() {
                 </tr>
               </thead>
               <tbody>
-                {[
-                  { name: 'SSH', port: 2222, protocol: 'TCP', banner: 'SSH-2.0-OpenSSH_8.9-HoneyTrap', status: 'active' },
-                  { name: 'FTP', port: 2121, protocol: 'TCP', banner: '220 HoneyTrap FTP Service', status: 'active' },
-                  { name: 'Telnet', port: 2323, protocol: 'TCP', banner: 'Welcome to HoneyTrap Telnet', status: 'active' },
-                  { name: 'Database', port: 9090, protocol: 'TCP', banner: 'PostgreSQL 15.2 HoneyTrap Database', status: 'active' },
-                  { name: 'HTTP Honeypot', port: 8081, protocol: 'TCP', banner: 'Custom HTTP responses', status: 'inactive' },
-                ].map((svc, i) => (
+                {services.map((svc, i) => (
                   <tr key={i}>
                     <td className="font-medium">{svc.name}</td>
                     <td className="font-mono">{svc.port}</td>
-                    <td><span className="px-2 py-0.5 text-xs rounded bg-gray-100">{svc.protocol}</span></td>
-                    <td className="font-mono text-sm max-w-xs truncate">{svc.banner}</td>
+                    <td><span className="px-2 py-0.5 text-xs rounded bg-gray-100">TCP</span></td>
+                    <td className="font-mono text-sm max-w-xs truncate">{banners[svc.name] || '-'}</td>
                     <td>
                       <span className={cn('px-2 py-0.5 text-xs rounded-full',
                         svc.status === 'active' ? 'bg-success-100 text-success-700' : 'bg-gray-100 text-gray-700'

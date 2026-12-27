@@ -20,6 +20,8 @@ RUN mkdir -p /app/data /app/logs /app/reports/generated \
 
 USER app
 
+# EXPOSE documents container ports; docker-compose binds published ports to
+# 127.0.0.1. Do not publish the honeypot ports on an untrusted interface.
 EXPOSE 8000 2222 2121 2323 9090 8081
 
 CMD ["python", "-m", "uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8000"]

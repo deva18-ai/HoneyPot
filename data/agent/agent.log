@@ -1,0 +1,30 @@
+2026-12-27 14:18:23 [info     ] agent_daemon_starting          pid=4656
+2026-12-27 14:18:23 [info     ] honeypot_service_registered    name=SSH port=2222
+2026-12-27 14:18:23 [info     ] starting_honeypot              port=2222 service=SSH
+2026-12-27 14:18:23 [info     ] honeypot_started               host=127.0.0.1 port=2222 service=SSH
+2026-12-27 14:18:23 [info     ] honeypot_service_registered    name=FTP port=2121
+2026-12-27 14:18:23 [info     ] starting_honeypot              port=2121 service=FTP
+2026-12-27 14:18:23 [info     ] honeypot_started               host=127.0.0.1 port=2121 service=FTP
+2026-12-27 14:18:23 [info     ] honeypot_service_registered    name=TELNET port=2323
+2026-12-27 14:18:23 [info     ] starting_honeypot              port=2323 service=TELNET
+2026-12-27 14:18:23 [info     ] honeypot_started               host=127.0.0.1 port=2323 service=TELNET
+2026-12-27 14:18:23 [info     ] honeypot_service_registered    name=DB port=9090
+2026-12-27 14:18:23 [info     ] starting_honeypot              port=9090 service=DB
+2026-12-27 14:18:23 [info     ] honeypot_started               host=127.0.0.1 port=9090 service=DB
+2026-12-27 14:18:23 [info     ] all_honeypots_started          count=4
+2026-12-27 14:18:23 [info     ] agent_ready                    host=127.0.0.1 pid=4656 port=18765
+[+] Agent daemon started (PID: 4656)
+   Control socket: 127.0.0.1:18765
+   Press Ctrl+C to stop, or use 'python -m backend.agent.main stop'
+2026-12-27 14:18:24 [info     ] honeypot_stopped               service=DB
+2026-12-27 14:18:24 [info     ] honeypot_stopped               service=TELNET
+2026-12-27 14:18:24 [info     ] honeypot_stopped               service=FTP
+2026-12-27 14:18:24 [info     ] honeypot_stopped               service=SSH
+2026-12-27 14:18:24 [info     ] all_honeypots_stopped
+2026-12-27 14:18:24 [info     ] agent_daemon_stopping
+2026-12-27 14:18:24 [warning  ] honeypot_not_running           port=9090 service=DB
+2026-12-27 14:18:24 [warning  ] honeypot_not_running           port=2323 service=TELNET
+2026-12-27 14:18:24 [warning  ] honeypot_not_running           port=2121 service=FTP
+2026-12-27 14:18:24 [warning  ] honeypot_not_running           port=2222 service=SSH
+2026-12-27 14:18:24 [info     ] all_honeypots_stopped
+2026-12-27 14:18:24 [info     ] agent_daemon_stopped

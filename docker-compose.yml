@@ -1,19 +1,21 @@
 services:
+  # Local-only bindings are intentional. Do not publish honeypot ports to a
+  # LAN or the public Internet; these services are designed to attract probes.
   app:
     build:
       context: .
       dockerfile: Dockerfile
     ports:
-      - "8000:8000"
-      - "2222:2222"
-      - "2121:2121"
-      - "2323:2323"
-      - "9090:9090"
-      - "8081:8081"
+      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:2222:2222"
+      - "127.0.0.1:2121:2121"
+      - "127.0.0.1:2323:2323"
+      - "127.0.0.1:9090:9090"
+      - "127.0.0.1:8081:8081"
     environment:
       DATABASE_URL: postgresql+asyncpg://honeytrap:honeytrap@db:5432/honeytrap
       REDIS_URL: redis://redis:6379/0
-      SECRET_KEY: ${SECRET_KEY:-your-secret-key-change-in-production}
+      SECRET_KEY: ${SECRET_KEY:?Set a long random SECRET_KEY in .env before starting Docker}
       ENVIRONMENT: production
       DEBUG: "false"
     volumes:
@@ -42,7 +44,7 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U honeytrap -d honeytrap"]
       interval: 10s
@@ -52,7 +54,7 @@ services:
   redis:
     image: redis:7-alpine
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -64,7 +66,7 @@ services:
   prometheus:
     image: prom/prometheus:latest
     ports:
-      - "9091:9090"
+      - "127.0.0.1:9091:9090"
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml
       - prometheus_data:/prometheus
@@ -76,7 +78,7 @@ services:
   grafana:
     image: grafana/grafana:latest
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     environment:
       GF_SECURITY_ADMIN_USER: admin
       GF_SECURITY_ADMIN_PASSWORD: admin

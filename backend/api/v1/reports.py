@@ -8,7 +8,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.api.deps import require_admin
+from backend.api.deps import get_current_active_user
 from backend.core.config import get_settings
 from backend.db.session import get_db
 from backend.models import Event, Incident, User
@@ -28,7 +28,7 @@ async def export_events_csv(
     source_ip: str | None = None,
     severity: str | None = None,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_admin),
+    current_user: User = Depends(get_current_active_user),
 ):
     query = select(Event).order_by(Event.timestamp)
 
@@ -101,7 +101,7 @@ async def export_incidents_csv(
     status: str | None = None,
     risk_level: str | None = None,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_admin),
+    current_user: User = Depends(get_current_active_user),
 ):
     query = select(Incident).order_by(Incident.first_seen)
 
@@ -171,7 +171,7 @@ async def export_events_json(
     background_tasks: BackgroundTasks,
     limit: int = Query(1000, ge=1, le=10000),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_admin),
+    current_user: User = Depends(get_current_active_user),
 ):
     result = await db.execute(
         select(Event).order_by(desc(Event.timestamp)).limit(limit)
@@ -213,7 +213,7 @@ async def export_events_json(
 
 
 @router.get("/list")
-async def list_reports(current_user: User = Depends(require_admin)):
+async def list_reports(current_user: User = Depends(get_current_active_user)):
     files = []
     for f in REPORT_DIR.glob("*"):
         if f.is_file():

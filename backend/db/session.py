@@ -1,5 +1,3 @@
-from contextlib import asynccontextmanager
-
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -38,7 +36,6 @@ async def close_db():
     await engine.dispose()
 
 
-@asynccontextmanager
 async def get_db():
     async with async_session_maker() as session:
         try:

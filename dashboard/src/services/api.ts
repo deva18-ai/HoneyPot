@@ -10,7 +10,7 @@ const API_BASE_URL = '/api/v1';
 class ApiService {
   private client: AxiosInstance;
   private accessToken: string | null = null;
-  private refreshToken: string | null = null;
+  private refreshPromise: Promise<void> | null = null;
 
   constructor() {
     this.client = axios.create({
@@ -18,7 +18,7 @@ class ApiService {
       headers: {
         'Content-Type': 'application/json',
       },
-      withCredentials: false,
+      withCredentials: true,
     });
 
     this.client.interceptors.request.use(
@@ -36,7 +36,9 @@ class ApiService {
       async (error) => {
         const originalRequest = error.config;
         
-        if (error.response?.status === 401 && !originalRequest._retry) {
+        const url = originalRequest?.url ?? '';
+        const isAuthRequest = /\/auth\/(login|register|refresh|logout)/.test(url);
+        if (error.response?.status === 401 && !originalRequest?._retry && !isAuthRequest) {
           originalRequest._retry = true;
           
           try {
@@ -57,23 +59,16 @@ class ApiService {
     );
   }
 
-  setTokens(access: string, refresh: string) {
+  setTokens(access: string) {
     this.accessToken = access;
-    this.refreshToken = refresh;
-    localStorage.setItem('access_token', access);
-    localStorage.setItem('refresh_token', refresh);
   }
 
   clearTokens() {
     this.accessToken = null;
-    this.refreshToken = null;
-    localStorage.removeItem('access_token');
-    localStorage.removeItem('refresh_token');
   }
 
   loadTokens() {
-    this.accessToken = localStorage.getItem('access_token');
-    this.refreshToken = localStorage.getItem('refresh_token');
+    this.accessToken = null;
   }
 
   isAuthenticated(): boolean {
@@ -84,29 +79,49 @@ class ApiService {
     const formData = new FormData();
     formData.append('username', username);
     formData.append('password', password);
-    
+
     const response = await this.client.post<Token>('/auth/login', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
     });
     
-    this.setTokens(response.data.access_token, response.data.refresh_token);
+    this.setTokens(response.data.access_token);
     return response.data;
   }
 
   async refreshAccessToken(): Promise<void> {
-    if (!this.refreshToken) throw new Error('No refresh token');
-    
-    const response = await this.client.post<Token>('/auth/refresh', {
-      refresh_token: this.refreshToken,
+    if (this.refreshPromise) return this.refreshPromise;
+    const csrfToken = this.readCookie('honeytrap_csrf');
+    if (!csrfToken) throw new Error('No refresh session');
+    this.refreshPromise = this.client.post<Token>('/auth/refresh', {}, {
+      headers: { 'X-CSRF-Token': csrfToken },
+    }).then(({ data }) => {
+      this.setTokens(data.access_token);
+    }).finally(() => {
+      this.refreshPromise = null;
     });
-    
-    this.setTokens(response.data.access_token, response.data.refresh_token);
+    return this.refreshPromise;
+  }
+
+  private readCookie(name: string): string | null {
+    const item = document.cookie.split('; ').find((part) => part.startsWith(`${name}=`));
+    return item ? decodeURIComponent(item.slice(name.length + 1)) : null;
+  }
+
+  async register(fullName: string, email: string, password: string, termsAccepted: boolean): Promise<User> {
+    const response = await this.client.post<User>('/auth/register', {
+      full_name: fullName,
+      email,
+      password,
+      terms_accepted: termsAccepted,
+    });
+    return response.data;
   }
 
   async logout(): Promise<void> {
-    if (this.refreshToken) {
+    const csrfToken = this.readCookie('honeytrap_csrf');
+    if (this.accessToken && csrfToken) {
       try {
-        await this.client.post('/auth/logout', { refresh_token: this.refreshToken });
+        await this.client.post('/auth/logout', {}, { headers: { 'X-CSRF-Token': csrfToken } });
       } catch {
         // Ignore logout errors
       }
@@ -117,6 +132,35 @@ class ApiService {
   async getCurrentUser(): Promise<User> {
     const response = await this.client.get<User>('/auth/me');
     return response.data;
+  }
+
+  async updateProfile(data: { full_name: string; email: string }): Promise<User> {
+    const response = await this.client.patch<User>('/auth/me', data);
+    return response.data;
+  }
+
+  async changePassword(current_password: string, new_password: string): Promise<void> {
+    await this.client.post('/auth/change-password', { current_password, new_password });
+    this.clearTokens();
+  }
+
+  async getUsers(params: { search?: string; page?: number; page_size?: number } = {}): Promise<PaginatedResponse<User>> {
+    const response = await this.client.get<PaginatedResponse<User>>('/users', { params });
+    return response.data;
+  }
+
+  async createUser(data: { username: string; full_name: string; email: string; password: string; role: User['role'] }): Promise<User> {
+    const response = await this.client.post<User>('/users', data);
+    return response.data;
+  }
+
+  async updateUser(id: number, data: Partial<Pick<User, 'role' | 'is_active' | 'full_name' | 'email'>>): Promise<User> {
+    const response = await this.client.patch<User>(`/users/${id}`, data);
+    return response.data;
+  }
+
+  async controlService(name: string, action: 'start' | 'stop' | 'restart'): Promise<void> {
+    await this.client.post(`/services/${encodeURIComponent(name)}/${action}`);
   }
 
   async getDashboardStats(hours: number = 24): Promise<DashboardStats> {
@@ -241,6 +285,16 @@ class ApiService {
     return response.data;
   }
 
+  async getIPEvents(ip: string, limit: number = 100): Promise<{ source_ip: string; events: Event[] }> {
+    const response = await this.client.get(`/ip-stats/${encodeURIComponent(ip)}/events`, { params: { limit } });
+    return response.data;
+  }
+
+  async listReports(): Promise<{ reports: Array<{ filename: string; size: number; created: string }> }> {
+    const response = await this.client.get('/reports/list');
+    return response.data;
+  }
+
   async blockIP(ip: string): Promise<void> {
     await this.client.post(`/ip-stats/${ip}/block`);
   }
@@ -293,6 +347,11 @@ class ApiService {
 
   async getSessionStats(hours: number = 24): Promise<any> {
     const response = await this.client.get('/sessions/stats/summary', { params: { hours } });
+    return response.data;
+  }
+
+  async getServiceStatus(): Promise<{ items: Array<{ name: string; port: number; status: 'active' | 'inactive' }> }> {
+    const response = await this.client.get('/services/status');
     return response.data;
   }
 

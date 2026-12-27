@@ -2,7 +2,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Any, List
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
 
 
 class UserRole(str, Enum):
@@ -17,19 +17,93 @@ class UserBase(BaseModel):
     role: UserRole = UserRole.VIEWER
 
 
+class PublicUserCreate(BaseModel):
+    full_name: str = Field(..., min_length=2, max_length=200)
+    email: EmailStr
+    password: str = Field(..., min_length=12, max_length=128)
+    terms_accepted: bool
+
+    @field_validator("full_name")
+    @classmethod
+    def full_name_not_blank(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) < 2:
+            raise ValueError("Full name must contain at least two characters")
+        return value
+
+    @field_validator("password")
+    @classmethod
+    def password_has_variety(cls, value: str) -> str:
+        if not any(char.isalpha() for char in value) or not any(char.isdigit() for char in value):
+            raise ValueError("Password must contain at least one letter and one number")
+        return value
+
+    @field_validator("terms_accepted")
+    @classmethod
+    def terms_must_be_accepted(cls, value: bool) -> bool:
+        if not value:
+            raise ValueError("Terms must be accepted")
+        return value
+
+
 class UserCreate(UserBase):
-    password: str = Field(..., min_length=8, max_length=100)
+    full_name: str = Field(..., min_length=2, max_length=200)
+    password: str = Field(..., min_length=12, max_length=128)
+
+    @field_validator("full_name")
+    @classmethod
+    def full_name_not_blank(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) < 2:
+            raise ValueError("Full name must contain at least two characters")
+        return value
 
 
 class UserUpdate(BaseModel):
+    full_name: str | None = Field(None, min_length=2, max_length=200)
     email: EmailStr | None = None
     role: UserRole | None = None
     is_active: bool | None = None
-    password: str | None = Field(None, min_length=8, max_length=100)
+
+    @field_validator("full_name")
+    @classmethod
+    def full_name_not_blank(cls, value: str | None) -> str | None:
+        if value is None:
+            return value
+        value = value.strip()
+        if len(value) < 2:
+            raise ValueError("Full name must contain at least two characters")
+        return value
+
+
+class ProfileUpdate(BaseModel):
+    full_name: str = Field(..., min_length=2, max_length=200)
+    email: EmailStr
+
+    @field_validator("full_name")
+    @classmethod
+    def full_name_not_blank(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) < 2:
+            raise ValueError("Full name must contain at least two characters")
+        return value
+
+
+class PasswordChange(BaseModel):
+    current_password: str = Field(..., min_length=1, max_length=128)
+    new_password: str = Field(..., min_length=12, max_length=128)
+
+    @field_validator("new_password")
+    @classmethod
+    def password_has_variety(cls, value: str) -> str:
+        if not any(char.isalpha() for char in value) or not any(char.isdigit() for char in value):
+            raise ValueError("Password must contain at least one letter and one number")
+        return value
 
 
 class UserResponse(UserBase):
     id: int
+    full_name: str
     is_active: bool
     created_at: datetime
     updated_at: datetime
@@ -41,17 +115,12 @@ class UserResponse(UserBase):
 
 class Token(BaseModel):
     access_token: str
-    refresh_token: str
     token_type: str = "bearer"
 
 
 class LoginRequest(BaseModel):
     username: str
     password: str
-
-
-class RefreshRequest(BaseModel):
-    refresh_token: str
 
 
 class HealthResponse(BaseModel):

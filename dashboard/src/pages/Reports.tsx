@@ -16,17 +16,20 @@ interface ReportFile {
 export function Reports() {
   const [reports, setReports] = useState<ReportFile[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [isGenerating, setIsGenerating] = useState(false);
   const [dateRange, setDateRange] = useState({ start: '', end: '' });
   const [reportType, setReportType] = useState<'events' | 'incidents'>('events');
 
   const fetchReports = async () => {
     setIsLoading(true);
+    setError(null);
     try {
       const response = await api.listReports();
       setReports(response.reports || []);
-    } catch (error) {
-      console.error('Failed to fetch reports:', error);
+    } catch (err) {
+      console.error('Failed to fetch reports:', err);
+      setError('Failed to load generated reports.');
     } finally {
       setIsLoading(false);
     }
@@ -208,6 +211,12 @@ export function Reports() {
           <span className="text-sm text-gray-500">{reports.length} files</span>
         </div>
         <div className="card-body">
+          {error && (
+            <div className="mb-4 p-4 rounded-lg bg-danger-50 border border-danger-200 flex items-center justify-between text-danger-700">
+              <span className="text-sm">{error}</span>
+              <button onClick={fetchReports} className="btn-secondary text-xs">Retry</button>
+            </div>
+          )}
           {isLoading ? (
             <div className="flex justify-center py-8">
               <Loader2 className="w-8 h-8 animate-spin text-primary-600" />

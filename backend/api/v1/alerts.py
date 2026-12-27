@@ -5,7 +5,7 @@ from sqlalchemy import and_, desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from backend.api.deps import get_current_active_user
+from backend.api.deps import get_current_active_user, require_admin
 from backend.db.session import get_db
 from backend.models import Alert, User
 from backend.schemas import AlertResponse, PaginatedResponse
@@ -109,7 +109,7 @@ async def get_alert_stats(
 async def acknowledge_alert(
     alert_id: int,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_admin),
 ):
     result = await db.execute(select(Alert).where(Alert.id == alert_id))
     alert = result.scalar_one_or_none()
@@ -127,7 +127,7 @@ async def acknowledge_alert(
 async def unacknowledge_alert(
     alert_id: int,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_admin),
 ):
     result = await db.execute(select(Alert).where(Alert.id == alert_id))
     alert = result.scalar_one_or_none()
@@ -145,7 +145,7 @@ async def unacknowledge_alert(
 async def bulk_acknowledge_alerts(
     alert_ids: list[int],
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_admin),
 ):
     result = await db.execute(select(Alert).where(Alert.id.in_(alert_ids)))
     alerts = result.scalars().all()

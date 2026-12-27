@@ -13,10 +13,14 @@ import { Alerts } from './pages/Alerts';
 import { MITRE } from './pages/MITRE';
 import { Reports } from './pages/Reports';
 import { Settings } from './pages/Settings';
+import { Signup } from './pages/Signup';
+import { ForgotPassword } from './pages/ForgotPassword';
+import { Profile } from './pages/Profile';
+import { UserManagement } from './pages/UserManagement';
 import { useAuth } from './context/AuthContext';
 
-function ProtectedRoute({ children }: { children: React.ReactNode }) {
-  const { isAuthenticated, isLoading } = useAuth();
+export function ProtectedRoute({ children, roles }: { children: React.ReactNode; roles?: string[] }) {
+  const { isAuthenticated, isLoading, user } = useAuth();
 
   if (isLoading) {
     return (
@@ -28,6 +32,9 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
 
   if (!isAuthenticated) {
     return <Navigate to="/login" replace />;
+  }
+  if (roles && (!user || !roles.includes(user.role))) {
+    return <Navigate to="/" replace />;
   }
 
   return <>{children}</>;
@@ -55,6 +62,8 @@ export function App() {
   return (
     <Routes>
       <Route path="/login" element={<PublicRoute><Login /></PublicRoute>} />
+      <Route path="/signup" element={<PublicRoute><Signup /></PublicRoute>} />
+      <Route path="/forgot-password" element={<PublicRoute><ForgotPassword /></PublicRoute>} />
       
       <Route element={<ProtectedRoute><Layout /></ProtectedRoute>}>
         <Route path="/" element={<Dashboard />} />
@@ -62,13 +71,15 @@ export function App() {
         <Route path="/incidents" element={<Incidents />} />
         <Route path="/incidents/:id" element={<Investigation />} />
         <Route path="/events" element={<Events />} />
-        <Route path="/investigation" element={<Investigation />} />
-        <Route path="/ip-analysis" element={<IPAnalysis />} />
-        <Route path="/services" element={<Services />} />
+        <Route path="/investigation" element={<ProtectedRoute roles={['admin', 'analyst']}><Investigation /></ProtectedRoute>} />
+        <Route path="/ip-analysis" element={<ProtectedRoute roles={['admin', 'analyst']}><IPAnalysis /></ProtectedRoute>} />
+        <Route path="/services" element={<ProtectedRoute roles={['admin']}><Services /></ProtectedRoute>} />
         <Route path="/alerts" element={<Alerts />} />
         <Route path="/mitre" element={<MITRE />} />
         <Route path="/reports" element={<Reports />} />
-        <Route path="/settings" element={<Settings />} />
+        <Route path="/settings" element={<ProtectedRoute roles={['admin']}><Settings /></ProtectedRoute>} />
+        <Route path="/users" element={<ProtectedRoute roles={['admin']}><UserManagement /></ProtectedRoute>} />
+        <Route path="/profile" element={<Profile />} />
       </Route>
 
       <Route path="*" element={<Navigate to="/" replace />} />

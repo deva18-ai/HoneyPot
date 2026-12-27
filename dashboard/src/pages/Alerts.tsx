@@ -7,12 +7,16 @@ import {
 } from 'lucide-react';
 import { cn, formatRelativeTime, getRiskLevelBadge } from '../utils/helpers';
 import type { Alert, PaginatedResponse } from '../types';
+import { useAuth } from '../context/AuthContext';
 
 const ALERT_TYPES = ['all', 'BRUTE_FORCE', 'MULTI_SERVICE_SCAN', 'HONEYTOKEN_TRIGGERED', 'EXPLOIT_ATTEMPT', 'ANOMALY_SPIKE', 'PORT_SCAN', 'WEB_RECON', 'CREDENTIAL_ABUSE'];
 
 export function Alerts() {
+  const { user } = useAuth();
+  const canAcknowledge = user?.role === 'admin';
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [stats, setStats] = useState<any>(null);
   const [pagination, setPagination] = useState({ page: 1, page_size: 50, total: 0, total_pages: 0 });
   const [filters, setFilters] = useState({
@@ -26,6 +30,7 @@ export function Alerts() {
 
   const fetchData = async () => {
     setIsLoading(true);
+    setError(null);
     try {
       const [alertsResponse, statsData] = await Promise.all([
         api.getAlerts({
@@ -41,8 +46,9 @@ export function Alerts() {
       setAlerts(alertsResponse.items);
       setStats(statsData);
       setPagination(prev => ({ ...prev, total: alertsResponse.total, total_pages: alertsResponse.total_pages }));
-    } catch (error) {
-      console.error('Failed to fetch alerts:', error);
+    } catch (err) {
+      console.error('Failed to fetch alerts:', err);
+      setError('Failed to load alerts.');
     } finally {
       setIsLoading(false);
     }
@@ -157,7 +163,7 @@ export function Alerts() {
         </div>
       </div>
 
-      {selectedIds.length > 0 && (
+      {canAcknowledge && selectedIds.length > 0 && (
         <div className="card bg-primary-50 border-primary-200">
           <div className="card-body flex items-center justify-between">
             <span className="text-sm font-medium text-primary-800">
@@ -176,6 +182,12 @@ export function Alerts() {
 
       <div className="card">
         <div className="card-body">
+          {error && (
+            <div className="mb-4 p-4 rounded-lg bg-danger-50 border border-danger-200 flex items-center justify-between text-danger-700">
+              <span className="text-sm">{error}</span>
+              <button onClick={fetchData} className="btn-secondary text-xs">Retry</button>
+            </div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 mb-4">
             <div className="relative">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
@@ -207,14 +219,14 @@ export function Alerts() {
             <table className="table">
               <thead>
                 <tr>
-                  <th className="w-10">
+                  {canAcknowledge && <th className="w-10">
                     <input
                       type="checkbox"
                       checked={selectedIds.length === alerts.length && alerts.length > 0}
                       onChange={() => setSelectedIds(selectedIds.length === alerts.length ? [] : alerts.map(a => a.id))}
                       className="w-4 h-4 rounded border-gray-300"
                     />
-                  </th>
+                  </th>}
                   {columns.map(col => (
                     <th
                       key={col.key}
@@ -229,7 +241,7 @@ export function Alerts() {
                       </div>
                     </th>
                   ))}
-                  <th className="w-20">Actions</th>
+                  {canAcknowledge && <th className="w-20">Actions</th>}
                 </tr>
               </thead>
               <tbody>
@@ -248,7 +260,7 @@ export function Alerts() {
                 ) : (
                   alerts.map(alert => (
                     <tr key={alert.id} className={alert.acknowledged ? 'bg-gray-50' : ''}>
-                      <td>
+                      {canAcknowledge && <td>
                         <input
                           type="checkbox"
                           checked={selectedIds.includes(alert.id)}
@@ -258,7 +270,7 @@ export function Alerts() {
                           )}
                           className="w-4 h-4 rounded border-gray-300"
                         />
-                      </td>
+                      </td>}
                       <td className="whitespace-nowrap text-sm">
                         <div>{formatRelativeTime(alert.created_at)}</div>
                         <div className="text-xs text-gray-500">{new Date(alert.created_at).toLocaleDateString()}</div>
@@ -276,7 +288,7 @@ export function Alerts() {
                           {alert.acknowledged ? 'Acknowledged' : 'Unacknowledged'}
                         </span>
                       </td>
-                      <td>
+                      {canAcknowledge && <td>
                         <div className="flex items-center gap-1">
                           {!alert.acknowledged ? (
                             <button
@@ -296,7 +308,7 @@ export function Alerts() {
                             </button>
                           )}
                         </div>
-                      </td>
+                      </td>}
                     </tr>
                   ))
                 )}
@@ -306,22 +318,22 @@ export function Alerts() {
 
           <div className="flex items-center justify-between mt-4">
             <p className="text-sm text-gray-500">
-              Showing {((pagination.page - 1) * pagination.page_size) + 1} to {Math.min(pagination.page * pagination.page_size, pagination.total)} of {pagination.total}
+              Showing {pagination.total === 0 ? 0 : ((pagination.page - 1) * pagination.page_size) + 1} to {Math.min(pagination.page * pagination.page_size, pagination.total)} of {pagination.total}
             </p>
             <div className="flex items-center gap-2">
               <button
                 onClick={() => setPagination(prev => ({ ...prev, page: prev.page - 1 }))}
-                disabled={pagination.page === 1 || isLoading}
+                disabled={pagination.page <= 1 || isLoading}
                 className="btn-secondary"
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
               <span className="px-3 text-sm text-gray-600">
-                Page {pagination.page} of {pagination.total_pages}
+                Page {pagination.total_pages === 0 ? 0 : pagination.page} of {pagination.total_pages}
               </span>
               <button
                 onClick={() => setPagination(prev => ({ ...prev, page: prev.page + 1 }))}
-                disabled={pagination.page === pagination.total_pages || isLoading}
+                disabled={pagination.page >= pagination.total_pages || isLoading}
                 className="btn-secondary"
               >
                 <ChevronRight className="w-4 h-4" />

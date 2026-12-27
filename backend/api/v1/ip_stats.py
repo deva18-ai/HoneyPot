@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.api.deps import get_current_active_user
+from backend.api.deps import get_current_active_user, require_admin
 from backend.db.session import get_db
 from backend.models import IPStats, User
 from backend.schemas import IPStatsResponse, PaginatedResponse
@@ -83,7 +83,7 @@ async def get_ip_events(
 async def block_ip(
     ip: str,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_admin),
 ):
     if current_user.role not in ["admin", "analyst"]:
         raise HTTPException(status_code=403, detail="Not enough permissions")
@@ -102,7 +102,7 @@ async def block_ip(
 async def unblock_ip(
     ip: str,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_admin),
 ):
     if current_user.role not in ["admin", "analyst"]:
         raise HTTPException(status_code=403, detail="Not enough permissions")

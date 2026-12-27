@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.pool import StaticPool
 
 from backend.core.security import hash_password
+from backend.api.v1.auth import limiter
 from backend.db.session import get_db
 from backend.main import app
 from backend.models import Base, User
@@ -43,6 +44,8 @@ async def db_session():
 
 @pytest_asyncio.fixture(scope="function")
 async def client(db_session: AsyncSession):
+    limiter.reset()
+
     async def override_get_db():
         yield db_session
 

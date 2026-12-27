@@ -1,3 +1,4 @@
+import asyncio
 import uuid
 from contextlib import asynccontextmanager
 
@@ -6,6 +7,7 @@ from fastapi import FastAPI, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import func, select
 from prometheus_client import (
     CONTENT_TYPE_LATEST,
     Counter,
@@ -19,8 +21,9 @@ from slowapi.util import get_remote_address
 
 from backend.api.v1 import api_router
 from backend.core.config import get_settings
-from backend.db.session import close_db, init_db
-from backend.services.websocket import ConnectionManager
+from backend.db.session import async_session_maker, close_db, init_db
+from backend.models import Alert, Event
+from backend.services.websocket import manager
 
 settings = get_settings()
 
@@ -51,8 +54,60 @@ structlog.configure(
 
 logger = structlog.get_logger()
 
-manager = ConnectionManager()
 
+async def _poll_agent_events(stop: asyncio.Event):
+    """Forward events written by the separate agent process to dashboard sockets."""
+    last_event_id = 0
+    last_alert_id = 0
+    async with async_session_maker() as db:
+        last_event_id = (await db.execute(select(func.max(Event.id)))).scalar() or 0
+        last_alert_id = (await db.execute(select(func.max(Alert.id)))).scalar() or 0
+
+    while not stop.is_set():
+        try:
+            async with async_session_maker() as db:
+                events = (await db.execute(
+                    select(Event).where(Event.id > last_event_id).order_by(Event.id)
+                )).scalars().all()
+                for event in events:
+                    await manager.broadcast("event", {
+                        "type": "event",
+                        "data": {
+                            "id": event.id,
+                            "timestamp": event.timestamp.isoformat(),
+                            "source_ip": event.source_ip,
+                            "service": event.service,
+                            "event_type": event.event_type,
+                            "severity": event.severity,
+                            "threat_score": event.threat_score,
+                            "classification": event.classification,
+                            "mitre_techniques": event.mitre_techniques,
+                        },
+                    })
+                    last_event_id = event.id
+
+                alerts = (await db.execute(
+                    select(Alert).where(Alert.id > last_alert_id).order_by(Alert.id)
+                )).scalars().all()
+                for alert in alerts:
+                    await manager.broadcast("alert", {
+                        "type": "alert",
+                        "data": {
+                            "id": alert.id,
+                            "event_id": alert.event_id,
+                            "alert_type": alert.alert_type,
+                            "message": alert.message,
+                            "created_at": alert.created_at.isoformat(),
+                            "acknowledged": alert.acknowledged,
+                        },
+                    })
+                    last_alert_id = alert.id
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("agent_event_poll_failed", error=str(exc))
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=0.5)
+        except asyncio.TimeoutError:
+            pass
 
 def get_correlation_id(request: Request) -> str:
     return request.headers.get("X-Correlation-ID") or str(uuid.uuid4())
@@ -62,17 +117,14 @@ def get_correlation_id(request: Request) -> str:
 async def lifespan(app: FastAPI):
     logger.info("starting_application", version=settings.APP_VERSION)
     await init_db()
-
-    from backend.services.honeypot_manager import HoneypotManager
-
-    honeypot_manager = HoneypotManager()
-    await honeypot_manager.start_all()
-    app.state.honeypot_manager = honeypot_manager
-
+    stop_polling = asyncio.Event()
+    polling_task = asyncio.create_task(_poll_agent_events(stop_polling))
     yield
 
     logger.info("shutting_down_application")
-    await honeypot_manager.stop_all()
+    stop_polling.set()
+    await polling_task
+    # Do NOT stop honeypots here; the central control agent manages lifecycle
     await close_db()
 
 
@@ -148,28 +200,46 @@ async def global_exception_handler(request: Request, exc: Exception):
 
 @app.websocket("/ws/events")
 async def websocket_events(websocket: WebSocket):
-    token = websocket.query_params.get("token")
-    await manager.connect(websocket, channel="event", token=token)
+    protocols = websocket.scope.get("subprotocols", [])
+    token = next(
+        (protocol.removeprefix("bearer.") for protocol in protocols if protocol.startswith("bearer.")),
+        None,
+    )
+    await manager.connect(
+        websocket,
+        channel="event",
+        token=token,
+        subprotocol="honeytrap" if "honeytrap" in protocols else None,
+    )
     try:
         while True:
             data = await websocket.receive_text()
             if data == "ping":
                 await websocket.send_text("pong")
     except WebSocketDisconnect:
-        manager.disconnect(websocket)
+        await manager.disconnect(websocket, channel="event")
 
 
 @app.websocket("/ws/alerts")
 async def websocket_alerts(websocket: WebSocket):
-    token = websocket.query_params.get("token")
-    await manager.connect(websocket, channel="alert", token=token)
+    protocols = websocket.scope.get("subprotocols", [])
+    token = next(
+        (protocol.removeprefix("bearer.") for protocol in protocols if protocol.startswith("bearer.")),
+        None,
+    )
+    await manager.connect(
+        websocket,
+        channel="alert",
+        token=token,
+        subprotocol="honeytrap" if "honeytrap" in protocols else None,
+    )
     try:
         while True:
             data = await websocket.receive_text()
             if data == "ping":
                 await websocket.send_text("pong")
     except WebSocketDisconnect:
-        manager.disconnect(websocket)
+        await manager.disconnect(websocket, channel="alert")
 
 
 def broadcast_event(event_data: dict):

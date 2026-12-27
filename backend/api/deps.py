@@ -1,16 +1,17 @@
+from datetime import datetime, timedelta, timezone
+
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPBearer, OAuth2PasswordBearer
 from jose import JWTError
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.core.config import get_settings
-from backend.core.security import decode_token
+from backend.core.security import decode_token, hash_token
 from backend.db.session import get_db
 from backend.models import RefreshToken, User
 
 settings = get_settings()
-
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
 http_bearer = HTTPBearer(auto_error=False)
 
@@ -25,23 +26,17 @@ async def get_current_user(
     )
     try:
         payload = decode_token(token)
-        if not payload:
+        raw_user_id = payload.get("sub")
+        if payload.get("type") != "access" or raw_user_id is None:
             raise credentials_exception
-        user_id: int = payload.get("sub")
-        if user_id is None:
-            raise credentials_exception
-        token_type = payload.get("type")
-        if token_type != "access":
-            raise credentials_exception
-    except JWTError:
+        user_id = int(raw_user_id)
+    except (JWTError, TypeError, ValueError):
         raise credentials_exception
 
     result = await db.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
-    if user is None:
+    if user is None or not user.is_active:
         raise credentials_exception
-    if not user.is_active:
-        raise HTTPException(status_code=400, detail="Inactive user")
     return user
 
 
@@ -54,9 +49,7 @@ async def get_current_active_user(
 def require_role(*roles: str):
     def role_checker(current_user: User = Depends(get_current_active_user)) -> User:
         if current_user.role not in roles:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN, detail="Not enough permissions"
-            )
+            raise HTTPException(status_code=403, detail="Not enough permissions")
         return current_user
 
     return role_checker
@@ -66,48 +59,47 @@ require_admin = require_role("admin")
 require_analyst = require_role("admin", "analyst")
 
 
-async def verify_refresh_token(refresh_token: str, db: AsyncSession) -> User | None:
-    token_hash = hash_password(refresh_token)
+async def consume_refresh_token(refresh_token: str, db: AsyncSession) -> User | None:
+    """Mark a refresh token consumed once; replayed concurrent requests lose."""
     result = await db.execute(
-        select(RefreshToken).where(RefreshToken.token_hash == token_hash)
+        select(RefreshToken).where(RefreshToken.token_hash == hash_token(refresh_token))
     )
-    stored_token = result.scalar_one_or_none()
-
-    if not stored_token:
+    stored = result.scalar_one_or_none()
+    if not stored or stored.revoked_at is not None:
+        return None
+    expires_at = stored.expires_at
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if expires_at <= datetime.now(timezone.utc):
         return None
 
-    if stored_token.revoked_at is not None:
+    user_id = stored.user_id
+    consumed_at = datetime.now(timezone.utc)
+    consume_result = await db.execute(
+        update(RefreshToken)
+        .where(RefreshToken.id == stored.id, RefreshToken.revoked_at.is_(None))
+        .values(revoked_at=consumed_at)
+        .execution_options(synchronize_session=False)
+    )
+    if consume_result.rowcount != 1:
+        await db.rollback()
         return None
-
-    if stored_token.expires_at < datetime.now(timezone.utc):
-        return None
-
-    result = await db.execute(select(User).where(User.id == stored_token.user_id))
-    user = result.scalar_one_or_none()
-
-    if not user or not user.is_active:
-        return None
-
-    return user
-
-
-from datetime import datetime, timezone
-
-from backend.core.security import hash_password
+    await db.commit()
+    user_result = await db.execute(select(User).where(User.id == user_id))
+    user = user_result.scalar_one_or_none()
+    if user is not None:
+        await db.refresh(user)
+    return user if user and user.is_active else None
 
 
 async def create_refresh_token_record(
     user_id: int, refresh_token: str, request: Request, db: AsyncSession
 ) -> RefreshToken:
-    token_hash = hash_password(refresh_token)
-    expires_at = datetime.now(timezone.utc) + timedelta(
-        days=settings.REFRESH_TOKEN_EXPIRE_DAYS
-    )
-
     token = RefreshToken(
         user_id=user_id,
-        token_hash=token_hash,
-        expires_at=expires_at,
+        token_hash=hash_token(refresh_token),
+        expires_at=datetime.now(timezone.utc)
+        + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS),
         user_agent=request.headers.get("user-agent"),
         ip_address=request.client.host if request.client else None,
     )
@@ -117,17 +109,17 @@ async def create_refresh_token_record(
     return token
 
 
-async def revoke_refresh_token(refresh_token: str, db: AsyncSession) -> bool:
-    token_hash = hash_password(refresh_token)
-    result = await db.execute(
-        select(RefreshToken).where(RefreshToken.token_hash == token_hash)
-    )
-    stored_token = result.scalar_one_or_none()
-
-    if not stored_token:
+async def revoke_refresh_token(
+    refresh_token: str, db: AsyncSession, user_id: int | None = None
+) -> bool:
+    query = select(RefreshToken).where(RefreshToken.token_hash == hash_token(refresh_token))
+    if user_id is not None:
+        query = query.where(RefreshToken.user_id == user_id)
+    result = await db.execute(query)
+    stored = result.scalar_one_or_none()
+    if not stored or stored.revoked_at is not None:
         return False
-
-    stored_token.revoked_at = datetime.now(timezone.utc)
+    stored.revoked_at = datetime.now(timezone.utc)
     await db.commit()
     return True
 
@@ -139,14 +131,8 @@ async def revoke_all_user_tokens(user_id: int, db: AsyncSession) -> int:
         )
     )
     tokens = result.scalars().all()
-
-    count = 0
+    now = datetime.now(timezone.utc)
     for token in tokens:
-        token.revoked_at = datetime.now(timezone.utc)
-        count += 1
-
+        token.revoked_at = now
     await db.commit()
-    return count
-
-
-from datetime import timedelta
+    return len(tokens)

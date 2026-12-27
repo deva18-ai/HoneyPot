@@ -24,6 +24,7 @@ class User(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     username = Column(String(100), unique=True, nullable=False, index=True)
+    full_name = Column(String(200), nullable=False, default="")
     email = Column(String(255), unique=True, nullable=True, index=True)
     password_hash = Column(String(255), nullable=False)
     role = Column(String(20), nullable=False, default="viewer")
@@ -171,9 +172,6 @@ class IPStats(Base):
     is_blocked = Column(Boolean, default=False)
 
     __table_args__ = (
-        Index("ix_ip_stats_threat_score", "threat_score"),
-        Index("ix_ip_stats_last_seen", "last_seen"),
-        Index("ix_ip_stats_country", "country"),
         Index("ix_ip_stats_blocked_score", "is_blocked", "threat_score"),
     )
 

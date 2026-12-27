@@ -10,6 +10,8 @@ from backend.api.v1.ip_stats import router as ip_stats_router
 from backend.api.v1.mitre import router as mitre_router
 from backend.api.v1.reports import router as reports_router
 from backend.api.v1.sessions import router as sessions_router
+from backend.api.v1.services import router as services_router
+from backend.api.v1.users import router as users_router
 
 api_router = APIRouter()
 api_router.include_router(health_router)
@@ -22,5 +24,7 @@ api_router.include_router(mitre_router)
 api_router.include_router(reports_router)
 api_router.include_router(ip_stats_router)
 api_router.include_router(sessions_router)
+api_router.include_router(services_router)
+api_router.include_router(users_router)
 
 __all__ = ["api_router"]

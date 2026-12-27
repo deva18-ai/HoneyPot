@@ -2,12 +2,31 @@ import React, { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { api } from '../services/api';
 import { 
-  ChevronRight, ChevronDown, Shield, AlertTriangle, 
+  ChevronRight, ChevronLeft, ChevronDown, Shield, AlertTriangle,
   Clock, Target, GitBranch, FileText, Download,
   Eye, Copy, Loader2, AlertCircle, CheckCircle
 } from 'lucide-react';
 import { cn, formatRelativeTime, formatDate, getRiskLevelBadge, getStatusBadge, formatThreatScore } from '../utils/helpers';
-import type { Incident, IncidentEvent } from '../types';
+import type { Incident } from '../types';
+
+interface TimelineItem {
+  sequence: number;
+  timestamp: string;
+  event_id: number;
+  event_type: string;
+  service: string;
+  source_ip: string;
+  severity: string;
+  threat_score: number;
+  behavior_stage?: string;
+  is_key_event: boolean;
+  username?: string;
+  request_path?: string;
+  payload?: string;
+  result?: string;
+  classification?: string;
+  mitre_techniques?: string;
+}
 
 const BEHAVIOR_STAGES = [
   { key: 'initial_access', label: 'Initial Access', icon: AlertTriangle, color: 'text-danger-500' },
@@ -25,7 +44,7 @@ export function Investigation() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const [incident, setIncident] = useState<Incident | null>(null);
-  const [timeline, setTimeline] = useState<IncidentEvent[]>([]);
+  const [timeline, setTimeline] = useState<TimelineItem[]>([]);
   const [evidence, setEvidence] = useState<any[]>([]);
   const [mitreTechniques, setMitreTechniques] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -33,7 +52,10 @@ export function Investigation() {
   const [expandedEvents, setExpandedEvents] = useState<Set<number>>(new Set());
 
   const fetchIncidentData = async () => {
-    if (!id) return;
+    if (!id) {
+      setIsLoading(false);
+      return;
+    }
     setIsLoading(true);
     try {
       const [incidentData, timelineData, evidenceData, mitreData] = await Promise.all([
@@ -69,9 +91,14 @@ export function Investigation() {
     return (
       <div className="text-center py-12">
         <AlertCircle className="w-12 h-12 text-gray-300 mx-auto mb-4" />
-        <h2 className="text-xl font-semibold text-gray-900">Incident not found</h2>
+        <h2 className="text-xl font-semibold text-gray-900">
+          {id ? 'Incident not found' : 'No incident selected'}
+        </h2>
+        <p className="text-gray-500 mt-1">
+          {id ? 'The requested incident could not be loaded.' : 'Select an incident from the Incidents list to investigate.'}
+        </p>
         <button onClick={() => navigate('/incidents')} className="btn-primary mt-4">
-          Back to Incidents
+          {id ? 'Back to Incidents' : 'Go to Incidents'}
         </button>
       </div>
     );
